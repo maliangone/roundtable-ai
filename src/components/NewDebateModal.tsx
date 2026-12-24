@@ -374,7 +374,8 @@ export function NewDebateComposer({
   }
 
   return (
-    <div className="mx-auto flex h-full w-full max-w-4xl flex-col overflow-y-auto px-6 py-10">
+    <div className="h-full w-full overflow-y-auto px-6 py-8 lg:px-10">
+      <div className="mx-auto flex w-full max-w-[1360px] flex-col">
       <div className="mb-7">
         <div className="inline-flex items-center gap-1.5 rounded-full border border-stone-200 bg-white px-3 py-1 text-xs font-medium text-stone-600 shadow-xs">
           <Sparkles className="h-3.5 w-3.5 text-amber-500" />
@@ -856,6 +857,7 @@ export function NewDebateComposer({
             )}
           </button>
         </div>
+      </div>
       </div>
     </div>
   );
