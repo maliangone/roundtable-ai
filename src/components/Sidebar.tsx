@@ -12,9 +12,13 @@ import {
   MessageSquareText,
   FolderKanban,
   BookOpen,
+  Sun,
+  Moon,
+  Monitor,
 } from "lucide-react";
 import type { DebateStatus, DebateSummary, DiscoveryResult, ProjectSummary, Provider } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
+import { useTheme, type ThemeMode } from "../theme.tsx";
 
 interface SidebarProps {
   debates: DebateSummary[];
@@ -90,6 +94,7 @@ export function Sidebar({
   onShutdown,
 }: SidebarProps) {
   const { locale, setLocale, tr } = useI18n();
+  const { theme, setTheme } = useTheme();
   const [creatingProj, setCreatingProj] = useState(false);
   const [newProjName, setNewProjName] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
@@ -344,6 +349,33 @@ export function Sidebar({
               API ({apiCount})
             </button>
           )}
+        </div>
+        <div className="mb-2 flex items-center gap-0.5 rounded-lg border border-stone-200 bg-stone-100/80 p-0.5 text-[11px] font-medium">
+          {(
+            [
+              { value: "light" as ThemeMode, label: tr("浅色", "Light"), icon: Sun },
+              { value: "system" as ThemeMode, label: tr("系统", "System"), icon: Monitor },
+              { value: "dark" as ThemeMode, label: tr("深色", "Dark"), icon: Moon },
+            ] as const
+          ).map(({ value, label, icon: Icon }) => {
+            const active = theme === value;
+            return (
+              <button
+                key={value}
+                type="button"
+                onClick={() => setTheme(value)}
+                title={label}
+                className={`flex flex-1 items-center justify-center gap-1 rounded-md px-1.5 py-1 transition cursor-pointer ${
+                  active
+                    ? "bg-white text-stone-900 shadow-xs"
+                    : "text-stone-500 hover:text-stone-800"
+                }`}
+              >
+                <Icon className="h-3 w-3 shrink-0" />
+                <span>{label}</span>
+              </button>
+            );
+          })}
         </div>
         <div className="flex items-center gap-1.5">
           <button

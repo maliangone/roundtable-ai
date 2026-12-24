@@ -46,8 +46,9 @@ Inspired by [yetone/magpie](https://github.com/yetone/magpie)'s multi-protocol p
 - **Native-First + Local Fallback Web Search**
   - Prefers native web search when supported (`WebSearch`/`WebFetch`, Codex `--search`, Antigravity native tools, OpenAI Responses `web_search`, Anthropic `web_search_20250305`, Gemini `google_search`).
   - Automatically falls back to local Function Calling (`web_search` + SSRF-safe `fetch_webpage`) via **DuckDuckGo** (keyless default), **Tavily**, **Brave Search**, **Exa**, or self-hosted **SearXNG**.
-- **Bilingual (`中 | EN`)**
+- **Bilingual (`中 | EN`) & Theme (`Light | System | Dark`)**
   - Switch between Chinese and English right from the sidebar toggle; UI labels, debate prompts, stance tracking, and exported Markdown reports follow the selected language.
+  - Warm alabaster light theme and warm charcoal dark theme with **System** auto-follow and zero-flash startup persistence.
 - **Project Memory (Anti-Explosion)**
   - **Consensus Ledger**: shared `active` / `open_dispute` / `superseded` decisions extracted from debates or edited manually (manual edits are protected from overwrite).
   - **Shared Evidence Pool**: URL-deduplicated citations across all models in a project.

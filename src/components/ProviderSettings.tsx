@@ -20,10 +20,12 @@ import {
   type Preset,
   type Provider,
   type ProviderProtocol,
+  type ReasoningEffort,
   type SearchBackend,
   type SearchMode,
 } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
+import { formatReasoningLabel, getReasoningOptionsFor } from "../reasoning.ts";
 import { ModelCombobox } from "./ModelCombobox.tsx";
 
 interface ProviderSettingsProps {
@@ -45,7 +47,7 @@ export function ProviderSettings({
   onClose,
   onRefresh,
 }: ProviderSettingsProps) {
-  const { tr } = useI18n();
+  const { locale, tr } = useI18n();
   const [tab, setTab] = useState<"subscriptions" | "api" | "search">(initialTab);
   const [scanning, setScanning] = useState(false);
   const [testingId, setTestingId] = useState<string | null>(null);
@@ -62,6 +64,7 @@ export function ProviderSettings({
   const [formBaseUrl, setFormBaseUrl] = useState("");
   const [formKey, setFormKey] = useState("");
   const [formModel, setFormModel] = useState("");
+  const [formDefaultEffort, setFormDefaultEffort] = useState<ReasoningEffort | "">("");
   const [formSearchMode, setFormSearchMode] = useState<SearchMode>("auto");
   const [savingApi, setSavingApi] = useState(false);
 
@@ -85,6 +88,7 @@ export function ProviderSettings({
     setFormBaseUrl(preset.baseUrl);
     setFormKey(preset.defaultKey ?? "");
     setFormModel(preset.defaultModel);
+    setFormDefaultEffort("");
     setFormSearchMode("auto");
     setMsg(null);
   }
@@ -99,6 +103,8 @@ export function ProviderSettings({
     setFormBaseUrl(p.baseUrl);
     setFormKey("");
     setFormModel(p.defaultModel || p.models[0] || "");
+    const existingUserEffort = getReasoningOptionsFor(p, p.defaultModel || p.models[0] || "").userDefaultLevel;
+    setFormDefaultEffort(existingUserEffort ?? "");
     setFormSearchMode(p.searchMode);
     setMsg(null);
   }
@@ -151,12 +157,14 @@ export function ProviderSettings({
           ...(clearKeyFlag ? { clearApiKey: true } : {}),
           searchMode: formSearchMode,
           defaultModel: formModel.trim(),
+          extra: { userDefaultReasoningEffort: formDefaultEffort || null },
         });
         await onRefresh();
         setSelectedPreset(null);
         setEditingProviderId(null);
         setClearKeyFlag(false);
         setFormKey("");
+        setFormDefaultEffort("");
         setMsg(
           keyClearedForOriginChange
             ? `已更新「${provider.name}」· 出于安全考虑，因更换了接口域名，原有 API Key 已被自动清空，请重新填写。`
@@ -175,11 +183,13 @@ export function ProviderSettings({
             ? Array.from(new Set([formModel.trim(), ...(selectedPreset?.models ?? [])]))
             : selectedPreset?.models ?? [],
           defaultModel: formModel.trim() || selectedPreset?.defaultModel || "",
+          extra: formDefaultEffort ? { userDefaultReasoningEffort: formDefaultEffort } : {},
         });
         await api.fetchModels(provider.id).catch(() => {});
         await onRefresh();
         setSelectedPreset(null);
         setFormKey("");
+        setFormDefaultEffort("");
         setMsg(`已保存「${provider.name}」`);
       }
     } catch (err) {
@@ -192,7 +202,9 @@ export function ProviderSettings({
   async function handleTestProvider(p: Provider) {
     setTestingId(p.id);
     try {
-      const res = await api.testProvider(p.id, p.defaultModel || p.models[0]);
+      const targetModel = p.defaultModel || p.models[0];
+      const effort = getReasoningOptionsFor(p, targetModel).userDefaultLevel;
+      const res = await api.testProvider(p.id, targetModel, effort);
       setTestResults((prev) => ({
         ...prev,
         [p.id]: res.ok
@@ -354,10 +366,8 @@ export function ProviderSettings({
                 {providers
                   .filter((p) => p.enabled)
                   .map((p) => {
-                    const effort =
-                      typeof p.extra?.defaultReasoningEffort === "string"
-                        ? p.extra.defaultReasoningEffort
-                        : "";
+                    const rOpts = getReasoningOptionsFor(p, p.defaultModel);
+                    const effort = rOpts.userDefaultLevel ?? rOpts.cliDefaultLevel;
                     return (
                       <div
                         key={p.id}
@@ -370,7 +380,18 @@ export function ProviderSettings({
                           {p.defaultModel || tr("未设置", "unset")}
                         </span>
                         {effort && (
-                          <span className="rounded bg-violet-50 px-1 py-0.5 text-[10px] font-medium text-violet-700">
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                              rOpts.userDefaultLevel
+                                ? "bg-violet-100 text-violet-800"
+                                : "bg-stone-100 text-stone-600"
+                            }`}
+                            title={
+                              rOpts.userDefaultLevel
+                                ? tr("已设为默认 Reasoning", "Pinned default reasoning")
+                                : tr("跟随 CLI 默认", "Following CLI default")
+                            }
+                          >
                             {effort}
                           </span>
                         )}
@@ -432,42 +453,83 @@ export function ProviderSettings({
                           {sub.defaultReasoningEffort ? tr(` · 默认推理: ${sub.defaultReasoningEffort}`, ` · Default effort: ${sub.defaultReasoningEffort}`) : ""}
                         </div>
                       </div>
-                      {prov && (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <div className="flex flex-col gap-0.5">
-                            <span className="text-[10px] font-medium text-stone-500">
-                              {tr("当前默认模型", "Default Model")}
-                            </span>
-                            <ModelCombobox
-                              value={prov.defaultModel}
-                              options={prov.models}
-                              defaultValue={prov.defaultModel}
-                              allowCustom
-                              onChange={async (nextModel) => {
-                                if (!nextModel.trim()) return;
-                                const nextModels = Array.from(
-                                  new Set([nextModel.trim(), ...prov.models])
-                                );
-                                await api.updateProvider(prov.id, {
-                                  defaultModel: nextModel.trim(),
-                                  models: nextModels,
-                                });
-                                await onRefresh();
-                              }}
-                              placeholder={tr("搜索默认模型…", "Search default model…")}
-                              className="w-[210px]"
-                            />
+                      {prov && (() => {
+                        const rOpts = getReasoningOptionsFor(prov, prov.defaultModel);
+                        return (
+                          <div className="flex flex-wrap items-end gap-2">
+                            <div className="flex flex-col gap-0.5">
+                              <span className="text-[10px] font-medium text-stone-500">
+                                {tr("当前默认模型", "Default Model")}
+                              </span>
+                              <ModelCombobox
+                                value={prov.defaultModel}
+                                options={prov.models}
+                                defaultValue={prov.defaultModel}
+                                allowCustom
+                                onChange={async (nextModel) => {
+                                  if (!nextModel.trim()) return;
+                                  const trimmed = nextModel.trim();
+                                  const nextModels = Array.from(new Set([trimmed, ...prov.models]));
+                                  const nextOpts = getReasoningOptionsFor(prov, trimmed);
+                                  const curUser = rOpts.userDefaultLevel;
+                                  const patchExtra =
+                                    curUser && !nextOpts.levels.includes(curUser)
+                                      ? { extra: { userDefaultReasoningEffort: null } }
+                                      : {};
+                                  await api.updateProvider(prov.id, {
+                                    defaultModel: trimmed,
+                                    models: nextModels,
+                                    ...patchExtra,
+                                  });
+                                  await onRefresh();
+                                }}
+                                placeholder={tr("搜索默认模型…", "Search default model…")}
+                                className="w-[205px]"
+                              />
+                            </div>
+                            {rOpts.levels.length > 0 && (
+                              <div className="flex flex-col gap-0.5">
+                                <span className="text-[10px] font-medium text-stone-500">
+                                  {tr("默认 Reasoning", "Default Reasoning")}
+                                </span>
+                                <select
+                                  value={rOpts.userDefaultLevel ?? ""}
+                                  onChange={async (e) => {
+                                    const next = e.target.value as ReasoningEffort | "";
+                                    await api.updateProvider(prov.id, {
+                                      extra: { userDefaultReasoningEffort: next || null },
+                                    });
+                                    await onRefresh();
+                                  }}
+                                  className="h-[26px] rounded-lg border border-stone-200 bg-white px-2 text-[11px] font-medium text-stone-700 focus:border-stone-400 focus:outline-none"
+                                >
+                                  <option value="">
+                                    {rOpts.cliDefaultLevel
+                                      ? tr(
+                                          `跟随 CLI 默认 (${rOpts.cliDefaultLevel})`,
+                                          `CLI Default (${rOpts.cliDefaultLevel})`
+                                        )
+                                      : tr("模型默认", "Model default")}
+                                  </option>
+                                  {rOpts.levels.map((lvl) => (
+                                    <option key={lvl} value={lvl}>
+                                      {formatReasoningLabel(lvl, locale)}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            )}
+                            <button
+                              onClick={() => handleTestProvider(prov)}
+                              disabled={testingId === prov.id}
+                              className="inline-flex h-[26px] items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 text-xs font-medium text-stone-700 hover:bg-stone-50 cursor-pointer"
+                            >
+                              {testingId === prov.id && <Loader2 className="h-3 w-3 animate-spin" />}
+                              {tr("测试连通性", "Test")}
+                            </button>
                           </div>
-                          <button
-                            onClick={() => handleTestProvider(prov)}
-                            disabled={testingId === prov.id}
-                            className="mt-3.5 inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-xs font-medium text-stone-700 hover:bg-stone-50 cursor-pointer"
-                          >
-                            {testingId === prov.id && <Loader2 className="h-3 w-3 animate-spin" />}
-                            {tr("测试连通性", "Test")}
-                          </button>
-                        </div>
-                      )}
+                        );
+                      })()}
                     </div>
                     {trRes && (
                       <div
@@ -665,6 +727,23 @@ export function ProviderSettings({
                         <option value="off">{tr("关闭搜索", "Off")}</option>
                       </select>
                     </div>
+                    <div>
+                      <label className="mb-1 block text-xs text-stone-600">
+                        {tr("默认 Reasoning 强度", "Default Reasoning")}
+                      </label>
+                      <select
+                        value={formDefaultEffort}
+                        onChange={(e) => setFormDefaultEffort(e.target.value as ReasoningEffort | "")}
+                        className="w-full rounded-lg border border-stone-200 bg-white px-3 py-1.5 text-xs"
+                      >
+                        <option value="">{tr("模型默认", "Model default")}</option>
+                        {(["low", "medium", "high", "xhigh", "max"] as ReasoningEffort[]).map((lvl) => (
+                          <option key={lvl} value={lvl}>
+                            {formatReasoningLabel(lvl, locale)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
                   <div className="flex justify-end">
                     <button
@@ -738,6 +817,31 @@ export function ProviderSettings({
                                   className="w-[165px]"
                                 />
                               )}
+                              {(() => {
+                                const apiOpts = getReasoningOptionsFor(p, p.defaultModel || p.models[0] || "");
+                                if (apiOpts.levels.length === 0) return null;
+                                return (
+                                  <select
+                                    value={apiOpts.userDefaultLevel ?? ""}
+                                    title={tr("设置此服务商的默认 Reasoning", "Set default reasoning effort")}
+                                    onChange={async (e) => {
+                                      const next = e.target.value as ReasoningEffort | "";
+                                      await api.updateProvider(p.id, {
+                                        extra: { userDefaultReasoningEffort: next || null },
+                                      });
+                                      await onRefresh();
+                                    }}
+                                    className="rounded-lg border border-stone-200 bg-white px-2 py-1 text-[11px] text-stone-700 focus:border-stone-400 focus:outline-none"
+                                  >
+                                    <option value="">{tr("推理: 默认", "Effort: Default")}</option>
+                                    {apiOpts.levels.map((lvl) => (
+                                      <option key={lvl} value={lvl}>
+                                        {formatReasoningLabel(lvl, locale)}
+                                      </option>
+                                    ))}
+                                  </select>
+                                );
+                              })()}
                               <button
                                 onClick={() => startEditProvider(p)}
                                 className="inline-flex items-center gap-1 rounded-lg border border-stone-200 px-2.5 py-1 text-xs text-stone-700 hover:bg-stone-50 cursor-pointer"

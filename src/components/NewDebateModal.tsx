@@ -203,11 +203,16 @@ export function NewDebateComposer({
 
   useEffect(() => {
     if (selected.length === 0 && enabledProviders.length > 0) {
-      const initial = enabledProviders.slice(0, Math.min(3, enabledProviders.length)).map((p, i) => ({
-        key: `${p.id}-${i}`,
-        providerId: p.id,
-        model: p.defaultModel || p.models[0] || "",
-      }));
+      const initial = enabledProviders.slice(0, Math.min(3, enabledProviders.length)).map((p, i) => {
+        const chosenModel = p.defaultModel || p.models[0] || "";
+        const userEffort = getReasoningOptionsFor(p, chosenModel).userDefaultLevel;
+        return {
+          key: `${p.id}-${i}`,
+          providerId: p.id,
+          model: chosenModel,
+          ...(userEffort ? { reasoningEffort: userEffort } : {}),
+        };
+      });
       setSelected(initial);
     }
   }, [enabledProviders.length]);
@@ -218,12 +223,14 @@ export function NewDebateComposer({
   function addParticipant(provider: Provider, model?: string) {
     if (selected.length >= 10) return;
     const chosenModel = model || provider.defaultModel || provider.models[0] || "";
+    const userEffort = getReasoningOptionsFor(provider, chosenModel).userDefaultLevel;
     setSelected((prev) => [
       ...prev,
       {
         key: `${provider.id}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
         providerId: provider.id,
         model: chosenModel,
+        ...(userEffort ? { reasoningEffort: userEffort } : {}),
       },
     ]);
   }
@@ -281,9 +288,11 @@ export function NewDebateComposer({
       prev.map((s) => {
         if (s.key !== key) return s;
         const p = providers.find((x) => x.id === s.providerId);
-        const { levels } = getReasoningOptionsFor(p, model);
+        const { levels, userDefaultLevel } = getReasoningOptionsFor(p, model);
         const nextEffort =
-          s.reasoningEffort && levels.includes(s.reasoningEffort) ? s.reasoningEffort : undefined;
+          s.reasoningEffort && levels.includes(s.reasoningEffort)
+            ? s.reasoningEffort
+            : userDefaultLevel;
         return { ...s, model, reasoningEffort: nextEffort };
       })
     );

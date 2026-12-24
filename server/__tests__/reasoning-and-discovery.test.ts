@@ -482,6 +482,64 @@ describe("DebateManager & HTTP API reasoningEffort propagation", () => {
     expect(captured.some((c) => c.isSynth && c.providerId === p1.id && c.effort === "high")).toBe(true);
   });
 
+  it("inherits provider.extra.userDefaultReasoningEffort when seat omits override", async () => {
+    setDbForTesting(new Database(":memory:"));
+    const p1 = upsertProvider(
+      makeProvider({
+        id: "pa-def",
+        name: "Claude",
+        protocol: "claude-cli",
+        kind: "subscription",
+        searchMode: "auto",
+        extra: { userDefaultReasoningEffort: "medium" },
+      })
+    );
+    const p2 = upsertProvider(
+      makeProvider({
+        id: "pb-def",
+        name: "Antigravity",
+        protocol: "antigravity-cli",
+        kind: "subscription",
+        searchMode: "auto",
+        extra: { userDefaultReasoningEffort: "low" },
+      })
+    );
+
+    const captured: Array<{ providerId: string; effort?: string; isSynth: boolean }> = [];
+    const manager = new DebateManager({
+      runner: async (input: ModelRunInput) => {
+        const isSynth = input.searchMode === "off";
+        captured.push({ providerId: input.provider.id, effort: input.reasoningEffort, isSynth });
+        const text = isSynth
+          ? "Final summary."
+          : 'Proposal.\n```stance\n{"status":"agree","agreements":["ok"],"disagreements":[],"summary":"ok"}\n```';
+        return { text, toolEvents: [], citations: [] };
+      },
+      providerLookup: (id) => (id === p1.id ? p1 : id === p2.id ? p2 : null),
+      settingsLookup: () => ({
+        search: { backend: "ddg", tavilyApiKey: "", braveApiKey: "", exaApiKey: "", searxngUrl: "" },
+      }),
+    });
+
+    const debate = manager.createAndStartDebate({
+      topic: "Test provider default reasoning",
+      maxRounds: 2,
+      participants: [
+        { providerId: p1.id, model: "claude-opus-5-5" }, // inherits medium
+        { providerId: p2.id, model: "gemini-4-neon", reasoningEffort: "xhigh" }, // explicit override
+      ],
+      synthesizer: { providerId: p2.id, model: "gemini-4-hydrogen" }, // inherits p2 default low
+    });
+
+    await manager.waitForCompletion(debate.id);
+    expect(debate.participants[0].reasoningEffort).toBe("medium");
+    expect(debate.participants[1].reasoningEffort).toBe("xhigh");
+    expect(debate.synthesizer?.reasoningEffort).toBe("low");
+    expect(captured.some((c) => !c.isSynth && c.providerId === p1.id && c.effort === "medium")).toBe(true);
+    expect(captured.some((c) => !c.isSynth && c.providerId === p2.id && c.effort === "xhigh")).toBe(true);
+    expect(captured.some((c) => c.isSynth && c.providerId === p2.id && c.effort === "low")).toBe(true);
+  });
+
   it("POST /api/debates validates and rejects invalid reasoningEffort", async () => {
     setDbForTesting(new Database(":memory:"));
     upsertProvider(makeProvider({ id: "p1", name: "Claude", protocol: "claude-cli", kind: "subscription" }));

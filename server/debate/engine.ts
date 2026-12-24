@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import type {
-  AdapterEvent,
-  DebateLanguage,
-  DebateRecord,
+import {
+  isValidReasoningEffort,
+  type AdapterEvent,
+  type DebateLanguage,
+  type DebateRecord,
   DebateStatus,
   ModelRunner,
   ParticipantConfig,
@@ -216,6 +217,12 @@ export class DebateManager {
       }
       const cleanName = provider.name.replace(/\s*\(本机订阅\)/, "");
       const roleHint = p.roleHint?.trim().slice(0, 120) || undefined;
+      const providerDefaultEffort = isValidReasoningEffort(
+        provider.extra?.userDefaultReasoningEffort
+      )
+        ? provider.extra.userDefaultReasoningEffort
+        : undefined;
+      const effectiveEffort = p.reasoningEffort ?? providerDefaultEffort;
       return {
         id: `p-${idx + 1}-${randomUUID().slice(0, 6)}`,
         providerId: provider.id,
@@ -224,7 +231,7 @@ export class DebateManager {
         anonymousLabel: anonPool[idx] ?? (lang === "en" ? `Proposal ${idx + 1}` : `方案 ${idx + 1}`),
         color: PARTICIPANT_COLORS[idx % PARTICIPANT_COLORS.length],
         ...(roleHint ? { roleHint } : {}),
-        ...(p.reasoningEffort ? { reasoningEffort: p.reasoningEffort } : {}),
+        ...(effectiveEffort ? { reasoningEffort: effectiveEffort } : {}),
       };
     });
 
@@ -236,7 +243,13 @@ export class DebateManager {
         const matchedParticipant = participants.find(
           (p) => p.providerId === sp.id && p.model === synthModel
         );
-        const synthEffort = input.synthesizer.reasoningEffort ?? matchedParticipant?.reasoningEffort;
+        const spDefaultEffort = isValidReasoningEffort(sp.extra?.userDefaultReasoningEffort)
+          ? sp.extra.userDefaultReasoningEffort
+          : undefined;
+        const synthEffort =
+          input.synthesizer.reasoningEffort ??
+          matchedParticipant?.reasoningEffort ??
+          spDefaultEffort;
         synthesizer = {
           id: "synthesizer",
           providerId: sp.id,

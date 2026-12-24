@@ -46,8 +46,9 @@
 - **原生优先 + 本地回退联网搜索**
   - Claude Code、Codex、Antigravity CLI、OpenAI Responses、Anthropic、Gemini 优先使用原生联网；不支持原生联网的模型自动回退到本地工具循环（`web_search` + 带 SSRF 防护的 `fetch_webpage`）。
   - 默认内置免 Key 的 DuckDuckGo，可切换 **Tavily / Brave Search / Exa / 自建 SearXNG**。
-- **中英文双语（`中 | EN`）**
+- **中英文双语（`中 | EN`）与深浅色主题（`浅色 | 系统 | 深色`）**
   - 侧边栏顶部一键切换中英文，界面文案、辩论 Prompt 与导出的 Markdown 报告同步切换。
+  - 侧边栏底部支持浅色、深色与跟随系统三档主题切换（启动无闪烁、自动持久化）。
 - **版本化总结与导出**
   - 可指定任意已启用模型（不限于参会者）生成多版本报告（`v1`, `v2`, …），支持导出含演进轨迹表的 Markdown。
 

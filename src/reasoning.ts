@@ -44,44 +44,60 @@ function filterValidLevels(raw: unknown): ReasoningEffort[] {
   return ALL_LEVELS.filter((lvl) => set.has(lvl));
 }
 
+function asValidLevel(raw: unknown): ReasoningEffort | undefined {
+  return typeof raw === "string" && (ALL_LEVELS as string[]).includes(raw)
+    ? (raw as ReasoningEffort)
+    : undefined;
+}
+
 export function getReasoningOptionsFor(
   provider: Provider | undefined,
   model: string
-): { levels: ReasoningEffort[]; defaultLevel?: ReasoningEffort } {
+): {
+  levels: ReasoningEffort[];
+  defaultLevel?: ReasoningEffort;
+  userDefaultLevel?: ReasoningEffort;
+  cliDefaultLevel?: ReasoningEffort;
+} {
   if (!provider) return { levels: [] };
 
   const extra = provider.extra ?? {};
   const modelMap = extra.modelReasoningLevels as Record<string, unknown> | undefined;
   const hasExplicitModelEntry = Boolean(
-    model && modelMap && Object.prototype.hasOwnProperty.call(modelMap, model) && Array.isArray(modelMap[model])
+    model &&
+      modelMap &&
+      Object.prototype.hasOwnProperty.call(modelMap, model) &&
+      Array.isArray(modelMap[model])
   );
+
+  let levels: ReasoningEffort[];
   if (hasExplicitModelEntry) {
     const explicitLevels = filterValidLevels(modelMap![model]);
     // Explicit empty array [] means fixed-budget model (e.g. Orchestrator) -> hide reasoning picker
     if (explicitLevels.length === 0) {
       return { levels: [] };
     }
-    const rawDefault = extra.defaultReasoningEffort;
-    const defaultLevel =
-      typeof rawDefault === "string" && (ALL_LEVELS as string[]).includes(rawDefault)
-        ? (rawDefault as ReasoningEffort)
-        : undefined;
-    return { levels: explicitLevels, ...(defaultLevel ? { defaultLevel } : {}) };
+    levels = explicitLevels;
+  } else {
+    const providerLevels = filterValidLevels(extra.reasoningLevels);
+    levels =
+      providerLevels.length > 0
+        ? providerLevels
+        : PROTOCOL_DEFAULT_LEVELS[provider.protocol] ?? [];
   }
 
-  const providerLevels = filterValidLevels(extra.reasoningLevels);
-  const levels =
-    providerLevels.length > 0
-      ? providerLevels
-      : PROTOCOL_DEFAULT_LEVELS[provider.protocol] ?? [];
+  const cliDefaultLevel = asValidLevel(extra.defaultReasoningEffort);
+  const rawUserDefault = asValidLevel(extra.userDefaultReasoningEffort);
+  const userDefaultLevel =
+    rawUserDefault && levels.includes(rawUserDefault) ? rawUserDefault : undefined;
+  const defaultLevel = userDefaultLevel ?? cliDefaultLevel;
 
-  const rawDefault = extra.defaultReasoningEffort;
-  const defaultLevel =
-    typeof rawDefault === "string" && (ALL_LEVELS as string[]).includes(rawDefault)
-      ? (rawDefault as ReasoningEffort)
-      : undefined;
-
-  return { levels, ...(defaultLevel ? { defaultLevel } : {}) };
+  return {
+    levels,
+    ...(defaultLevel ? { defaultLevel } : {}),
+    ...(userDefaultLevel ? { userDefaultLevel } : {}),
+    ...(cliDefaultLevel ? { cliDefaultLevel } : {}),
+  };
 }
 
 export function formatReasoningLabel(level: ReasoningEffort, locale: Locale = "zh"): string {
