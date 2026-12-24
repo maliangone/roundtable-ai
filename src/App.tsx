@@ -346,6 +346,7 @@ export default function App() {
     topic: string;
     context?: string;
     maxRounds: number;
+    studio?: { quick?: boolean; host?: boolean; workerId?: string; workerModel?: string; audit?: boolean };
     anonymousMode: boolean;
     searchMode: SearchMode;
     projectId?: string | null;

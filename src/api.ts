@@ -236,6 +236,7 @@ export interface DebateSummary {
 }
 
 export interface Debate {
+  studio?: { quick?: boolean; host?: boolean; workerId?: string; workerModel?: string; audit?: boolean };
   id: string;
   title: string;
   topic: string;
@@ -372,12 +373,16 @@ export const api = {
     req<{ debates: DebateSummary[] }>(
       projectId ? `/api/debates?projectId=${encodeURIComponent(projectId)}` : "/api/debates"
     ),
+  calls: (id: string) =>
+    req<Array<{ id: number; roundNumber: number; turnId: string | null; kind: string; model: string;
+      prompts: string | null; result: string | null; usage: string | null }>>(`/api/debates/${encodeURIComponent(id)}/calls`),
   getDebate: (id: string) =>
     req<{ debate: Debate & { turns: Turn[] }; running: boolean }>(`/api/debates/${encodeURIComponent(id)}`),
   createDebate: (body: {
     topic: string;
     context?: string;
     maxRounds: number;
+    studio?: { quick?: boolean; host?: boolean; workerId?: string; workerModel?: string; audit?: boolean };
     anonymousMode: boolean;
     searchMode: SearchMode;
     language?: DebateLanguage;

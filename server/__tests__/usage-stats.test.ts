@@ -68,7 +68,7 @@ describe("Adapter usage, cache & API call tracking", () => {
           return makeSseResponse([
             'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"fetch_webpage","arguments":"{\\"url\\":\\"http://127.0.0.1:1/x\\"}"}}]}}]}\n\n',
             'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n',
-            'data: {"choices":[],"usage":{"prompt_tokens":1000,"completion_tokens":50,"total_tokens":1050,"prompt_tokens_details":{"cached_tokens":400}}}\n\n',
+            'data: {"choices":[],"usage":{"prompt_tokens":1000,"completion_tokens":50,"total_tokens":1050,"prompt_cache_hit_tokens":400}}\n\n',
             "data: [DONE]\n\n",
           ]);
         }

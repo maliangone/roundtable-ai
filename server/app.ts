@@ -1,3 +1,4 @@
+import { listCalls } from "./debate/studio.ts";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -102,6 +103,13 @@ const updateSettingsSchema = z.object({
 const createDebateSchema = z.object({
   topic: z.string().min(2, "请输入讨论议题").max(4000),
   context: z.string().max(16000).optional(),
+  studio: z.object({
+    quick: z.boolean().optional(),
+    host: z.boolean().optional(),
+    workerId: z.string().min(1).optional(),
+    workerModel: z.string().trim().min(1).max(160).optional(),
+    audit: z.boolean().optional(),
+  }).optional(),
   maxRounds: z.number().int().min(2).max(6).default(3),
   anonymousMode: z.boolean().default(true),
   searchMode: searchModeSchema.default("auto"),
@@ -646,6 +654,11 @@ export function createApp(opts?: {
     }
   });
 
+  app.get("/api/debates/:id/calls", (c) => {
+    c.header("Cache-Control", "no-store");
+    return c.json(listCalls(c.req.param("id")));
+  });
+
   app.get("/api/debates/:id", (c) => {
     const debate = getDebateById(c.req.param("id"));
     if (!debate) return c.json({ error: "未找到该讨论" }, 404);
@@ -934,7 +947,7 @@ export function createApp(opts?: {
       const headerCols = [
         isEn ? "Participant" : "参与者",
         ...modelRounds.map((r) =>
-          r === 1
+          debate.studio?.quick ? `R${r}` : r === 1
             ? isEn
               ? "Round 1 (Blind)"
               : "第 1 轮 (盲答)"
@@ -992,7 +1005,7 @@ export function createApp(opts?: {
       if (t.roundNumber !== currentRound) {
         currentRound = t.roundNumber;
         lines.push(
-          currentRound === 1
+          debate.studio?.quick ? `### R${currentRound}` : currentRound === 1
             ? isEn
               ? `### Round 1 · Blind Opening`
               : `### 第 1 轮 · 独立盲答`

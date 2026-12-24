@@ -92,6 +92,7 @@ interface NewDebateProps {
     topic: string;
     context?: string;
     maxRounds: number;
+    studio?: { quick?: boolean; host?: boolean; workerId?: string; workerModel?: string; audit?: boolean };
     anonymousMode: boolean;
     searchMode: SearchMode;
     projectId?: string | null;
@@ -136,6 +137,12 @@ export function NewDebateComposer({
   const [useProjectMemory, setUseProjectMemory] = useState(initialDraft?.useProjectMemory ?? true);
   const [creatingProj, setCreatingProj] = useState(false);
   const [newProjName, setNewProjName] = useState("");
+  const [quick, setQuick] = useState(false);
+  const [host, setHost] = useState(false);
+  const [workerModel, setWorkerModel] = useState("");
+  const [worker, setWorker] = useState(false);
+  const [audit, setAudit] = useState(false);
+  const codex = enabledProviders.find(p => p.protocol === "codex-cli");
   const [maxRounds, setMaxRounds] = useState(
     Math.min(Math.max(initialDraft?.maxRounds ?? settings?.defaultMaxRounds ?? 3, 2), 6)
   );
@@ -361,6 +368,8 @@ export function NewDebateComposer({
         topic: topic.trim(),
         context: context.trim() || undefined,
         maxRounds,
+        studio: { quick, host, workerId: worker ? codex?.id : undefined,
+          workerModel: worker && codex ? workerModel.trim() || codex.defaultModel : undefined, audit },
         anonymousMode,
         searchMode,
         projectId: projectId || null,
@@ -621,6 +630,18 @@ export function NewDebateComposer({
                 />
               </div>
 
+              <div className="grid gap-2 rounded-xl border border-stone-200 p-3 text-xs text-stone-700">
+                <label><input type="checkbox" checked={host} onChange={e => setHost(e.target.checked)} /> {tr("总结模型兼任主持，每次发言后额外调用一次，概括观点并追问", "Use judge as host. One extra call per speech for a takeaway and follow-up.")}</label>
+                <label><input type="checkbox" checked={worker && !!codex} disabled={!codex} onChange={e => setWorker(e.target.checked)} /> {tr("Codex 小兵 · 各席按需调用只读 CLI 做计算或联网搜索，每轮每席最多一次", "Codex helper · optional calculation or web search, once per seat per round")} {!codex && tr("（需启用 Codex CLI）", "(enable Codex CLI)")}</label>
+                {worker && codex && <label>{tr("小兵模型", "Helper model")}
+                  <input className="mx-2 rounded border p-1" list="helper-models" value={workerModel}
+                    onChange={e => setWorkerModel(e.target.value)} placeholder={codex.defaultModel} />
+                  <datalist id="helper-models">{codex.models.map(m => <option value={m} key={m} />)}</datalist>
+                  {tr("会发送子任务给 Codex，可能产生额外费用。", "Sends subtasks to Codex. Additional usage may apply.")}
+                </label>}
+                <label><input type="checkbox" checked={audit} onChange={e => setAudit(e.target.checked)} /> {tr("上下文审计 · 本地明文保存提示词和工具回复，删除讨论时清除", "Audit context · save prompts and helper replies locally in plaintext until debate deletion")}</label>
+              </div>
+
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div>
                   <label className="mb-1 block text-xs font-medium text-stone-600">
@@ -845,6 +866,10 @@ export function NewDebateComposer({
                 ) : (
                   <ChevronDown className="h-3.5 w-3.5" />
                 )}
+              </button>
+              <button type="button" aria-pressed={quick} onClick={() => setQuick(!quick)}
+                className="rounded-lg border border-stone-200 px-3 py-1.5 text-xs aria-pressed:bg-sky-100">
+                {quick ? tr("✓ 快聊 · 轮流发言 ≤200 字", "✓ Chat · ≤200 chars") : tr("切换到快聊", "Switch to chat")}
               </button>
               <span className="text-[11px] text-stone-500">
                 {tr(`${maxRounds} 轮`, `${maxRounds}R`)} · {searchLabel}

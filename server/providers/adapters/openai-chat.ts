@@ -177,7 +177,7 @@ export async function runOpenAIChat(input: ModelRunInput): Promise<ModelRunResul
         const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
         const promptDetails = u.prompt_tokens_details as Record<string, unknown> | undefined;
         const completionDetails = u.completion_tokens_details as Record<string, unknown> | undefined;
-        const rawCached = promptDetails?.cached_tokens;
+        const rawCached = promptDetails?.cached_tokens ?? u.prompt_cache_hit_tokens;
         const rawReasoning = completionDetails?.reasoning_tokens;
         const inputTokens = num(u.prompt_tokens);
         const outputTokens = num(u.completion_tokens);

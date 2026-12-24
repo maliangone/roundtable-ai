@@ -37,6 +37,7 @@ import type {
 import { formatReasoningLabel, getReasoningOptionsFor } from "../reasoning.ts";
 import { useI18n } from "../i18n.tsx";
 import { DebateTrajectory } from "./DebateTrajectory.tsx";
+import { Avatar, ReadAloud, Studio } from "./Studio.tsx";
 import { MarkdownView } from "./MarkdownView.tsx";
 import { ModelCombobox } from "./ModelCombobox.tsx";
 import {
@@ -229,6 +230,7 @@ function TurnCard({
           ) : (
             <ChevronDown className="h-3.5 w-3.5 shrink-0 text-stone-400" />
           )}
+          {participant && <Avatar label={participant.anonymousLabel} />}
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="truncate text-sm font-semibold text-stone-900">
@@ -257,6 +259,7 @@ function TurnCard({
         </button>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          {turn.status === "done" && turn.content && <ReadAloud text={turn.content} />}
           {turn.status === "streaming" && (
             <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-[10px] text-blue-700">
               <Loader2 className="h-3 w-3 animate-spin" />
@@ -677,7 +680,8 @@ export function DebateView({
     }
   }
 
-  const gridCols =
+  const liveChat = running && debate.studio?.quick && latestSynthesisTurn?.status !== "streaming";
+  const gridCols = debate.studio?.quick ? "grid-cols-1" :
     debate.participants.length <= 2
       ? "grid-cols-1 lg:grid-cols-2"
       : debate.participants.length === 3
@@ -818,6 +822,7 @@ export function DebateView({
                 {tr("重试", "Retry")}
               </button>
             )}
+            {synthMarkdown && !running && <ReadAloud text={synthMarkdown} />}
             {synthMarkdown && (
               <button
                 type="button"
@@ -860,7 +865,7 @@ export function DebateView({
   };
 
   const renderRoundSection = (roundNum: number, roundTurns: Turn[], accordion: boolean) => {
-    const humanTurns = roundTurns.filter((t) => t.roundType === "human");
+    const humanTurns = debate.studio?.quick ? [] : roundTurns.filter((t) => t.roundType === "human");
     const modelTurns = roundTurns.filter((t) => t.roundType !== "human");
     const isRoundCollapsed = accordion && Boolean(collapsedRounds[roundNum]);
     const doneCount = modelTurns.filter((t) => t.status === "done").length;
@@ -902,7 +907,7 @@ export function DebateView({
                   <ChevronDown className="h-4 w-4 shrink-0 text-stone-400" />
                 )}
                 <span className="text-xs font-semibold text-stone-800">
-                  {roundNum === 1
+                  {debate.studio?.quick ? `R${roundNum}` : roundNum === 1
                     ? tr("第 1 轮 · 盲答", "Round 1 · Blind")
                     : tr(`第 ${roundNum} 轮 · 质询`, `Round ${roundNum} · Critique`)}
                 </span>
@@ -916,7 +921,8 @@ export function DebateView({
 
             {!isRoundCollapsed && (
               <div className={`grid gap-4 ${gridCols}`}>
-                {modelTurns.map((t) => (
+                {(debate.studio?.quick ? roundTurns : modelTurns).map((t) => t.roundType === "human" ?
+                  <p key={t.id} className="ml-auto max-w-[85%] whitespace-pre-wrap break-words rounded-xl bg-indigo-50 p-3 text-sm text-indigo-900">{t.displayName} · {t.content}</p> : (
                   <TurnCard
                     key={t.id}
                     turn={t}
@@ -953,6 +959,7 @@ export function DebateView({
                 {tr("共识", "Consensus")}
               </span>
             )}
+            {debate.studio?.quick && <span className="shrink-0 text-xs text-sky-700">{tr("快聊", "Chat")}</span>}
             {debate.status === "deadlock" && (
               <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-800">
                 <AlertTriangle className="h-3 w-3" />
@@ -1216,6 +1223,7 @@ export function DebateView({
       <div ref={scrollRef} className="flex-1 overflow-y-auto px-5 py-4 lg:px-6">
         <div className="mx-auto max-w-[1440px] space-y-4 animate-fade-in">
           {/* Expandable Session Stats & Trajectory Drawers */}
+          <Studio key={debate.id} debate={debate} turns={turns} running={running} jump={handleJumpToTurn} />
           {showStats && <SessionStatsPanel stats={stats} />}
           {showTrajectory && (
             <DebateTrajectory
@@ -1335,14 +1343,14 @@ export function DebateView({
             value={interjectText}
             onChange={(e) => setInterjectText(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !running) {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && (!running || liveChat)) {
                 e.preventDefault();
                 void handleInterject();
               }
             }}
-            disabled={running}
+            disabled={running && !liveChat}
             placeholder={
-              running
+              liveChat ? tr("加入快聊，下一位会看到你的话…", "Join in before the next speaker…") : running
                 ? tr("本轮进行中，结束后可插话…", "Round in progress…")
                 : tr("插话引导下一轮…", "Interject to steer next round…")
             }
@@ -1351,11 +1359,11 @@ export function DebateView({
           <button
             type="button"
             onClick={handleInterject}
-            disabled={running || sending || !interjectText.trim()}
+            disabled={(running && !liveChat) || sending || !interjectText.trim()}
             className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-stone-900 px-3.5 py-2 text-xs font-medium text-white transition hover:bg-stone-800 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
           >
             {sending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-            {tr("继续辩论", "Send")}
+            {liveChat ? tr("插话", "Join") : tr("继续辩论", "Send")}
           </button>
         </div>
       </footer>

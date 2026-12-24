@@ -217,6 +217,14 @@ function initSchema(db: Database) {
   if (!colNames.has("language")) {
     db.exec("ALTER TABLE debates ADD COLUMN language TEXT NOT NULL DEFAULT 'zh';");
   }
+  if (!colNames.has("studio_json")) {
+    db.exec("ALTER TABLE debates ADD COLUMN studio_json TEXT;");
+  }
+  db.exec(`CREATE TABLE IF NOT EXISTS studio_calls (
+    id INTEGER PRIMARY KEY, debate_id TEXT NOT NULL REFERENCES debates(id) ON DELETE CASCADE,
+    round_number INTEGER NOT NULL, turn_id TEXT, kind TEXT NOT NULL, model TEXT NOT NULL,
+    prompts TEXT, result TEXT, usage TEXT, created_at INTEGER NOT NULL
+  )`);
   const decCols = db.query("PRAGMA table_info(project_decisions)").all() as Array<{ name: string }>;
   const decColNames = new Set(decCols.map((c) => c.name));
   if (!decColNames.has("is_manual")) {
@@ -410,6 +418,7 @@ interface DebateRow {
   language: string | null;
   project_id: string | null;
   use_project_memory: number | null;
+  studio_json: string | null;
   synthesizer_json: string | null;
   participants_json: string;
   synthesis_content: string;
@@ -425,6 +434,7 @@ function rowToDebate(row: DebateRow): DebateRecord {
     topic: row.topic,
     context: row.context,
     status: row.status as DebateStatus,
+    studio: parseJson<DebateRecord["studio"]>(row.studio_json, undefined),
     maxRounds: row.max_rounds,
     currentRound: row.current_round,
     anonymousMode: row.anonymous_mode === 1,
@@ -449,8 +459,8 @@ export function createDebate(d: Omit<DebateRecord, "createdAt" | "updatedAt">): 
         id, title, topic, context, status, max_rounds, current_round,
         anonymous_mode, search_mode, language, project_id, use_project_memory,
         synthesizer_json, participants_json, synthesis_content,
-        synthesis_sources_json, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        synthesis_sources_json, studio_json, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       d.id,
@@ -469,6 +479,7 @@ export function createDebate(d: Omit<DebateRecord, "createdAt" | "updatedAt">): 
       JSON.stringify(d.participants),
       d.synthesisContent,
       JSON.stringify(d.synthesisSources),
+      d.studio ? JSON.stringify(d.studio) : null,
       now,
       now
     );
@@ -707,7 +718,7 @@ export function updateTurn(
 
 export function listTurnsByDebate(debateId: string): TurnRecord[] {
   const rows = getDb()
-    .query("SELECT * FROM turns WHERE debate_id = ? ORDER BY round_number ASC, created_at ASC")
+    .query("SELECT * FROM turns WHERE debate_id = ? ORDER BY round_number ASC, created_at ASC, rowid ASC")
     .all(debateId) as TurnRow[];
   return rows.map(rowToTurn);
 }

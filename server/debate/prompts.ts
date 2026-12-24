@@ -1,3 +1,4 @@
+import { compact } from "./studio.ts";
 import type { DebateRecord, ParticipantConfig, SearchMode, TurnRecord } from "../types.ts";
 import { labelForTurn } from "./consensus.ts";
 
@@ -107,7 +108,8 @@ export function buildDebatePrompts(
     (t) => t.roundType === "human" && t.status === "done" && t.roundNumber <= roundNumber
   );
 
-  const peerSections = latestPeerTurns.map((t) => {
+  const earlier = publicNotes(debate, prevRoundTurns.filter(t => t.roundNumber < latestRoundNum));
+  const peerSections = compact(latestPeerTurns, isEn).map((t) => {
     const p = t.participantId ? participantMap.get(t.participantId) : undefined;
     const isSelf = t.participantId === participant.id;
     const lbl =
@@ -144,7 +146,6 @@ export function buildDebatePrompts(
 
     const systemPrompt = [
       `You are participating in a multi-model roundtable debate as "${selfLabel}".`,
-      `This is Round ${roundNumber} (of up to ${debate.maxRounds}): Cross-Examination & Convergence.`,
       roleLine,
       debate.anonymousMode
         ? `All peer arguments are anonymized to eliminate brand bias and sycophancy. Judge strictly on logic, rigor, and evidence.`
@@ -160,6 +161,7 @@ export function buildDebatePrompts(
       stanceExample,
       "```",
       `Only set "agree" with empty disagreements [] when you genuinely believe there are no substantive disagreements left. Never fake consensus.`,
+      `This is Round ${roundNumber} (of up to ${debate.maxRounds}): Cross-Examination & Convergence.`,
     ]
       .filter(Boolean)
       .join("\n");
@@ -167,6 +169,7 @@ export function buildDebatePrompts(
     const userPrompt = [
       formatContextBlock(debate),
       projectMemoryBlock || "",
+      earlier,
       humanSection,
       `## Previous Round Arguments (Round ${latestRoundNum})`,
       peerSections.join("\n\n---\n\n"),
@@ -195,7 +198,6 @@ export function buildDebatePrompts(
 
   const systemPrompt = [
     `你正在参与一场多模型圆桌辩论，你是「${selfLabel}」。`,
-    `当前是第 ${roundNumber} 轮（共最多 ${debate.maxRounds} 轮）：交叉质询与收敛阶段。`,
     roleLine,
     debate.anonymousMode
       ? `为了避免品牌偏见和盲从，所有发言均已匿名化。请仅依据论据质量、逻辑严谨度和事实证据评判观点。`
@@ -211,6 +213,7 @@ export function buildDebatePrompts(
     stanceExample,
     "```",
     `只有当你真心认为大家的方案已经收敛、不存在实质性分歧时才填 "agree" 并让 disagreements 为 []；不要为了早点结束而虚假同意。`,
+    `当前是第 ${roundNumber} 轮（共最多 ${debate.maxRounds} 轮）：交叉质询与收敛阶段。`,
   ]
     .filter(Boolean)
     .join("\n");
@@ -218,6 +221,7 @@ export function buildDebatePrompts(
   const userPrompt = [
     formatContextBlock(debate),
     projectMemoryBlock || "",
+    earlier,
     humanSection,
     `## 上一轮各方观点（第 ${latestRoundNum} 轮）`,
     peerSections.join("\n\n---\n\n"),
@@ -243,7 +247,7 @@ export function buildSynthesisPrompts(
   );
 
   const byRound = new Map<number, TurnRecord[]>();
-  for (const t of debateTurns) {
+  for (const t of compact(debateTurns, isEn)) {
     const arr = byRound.get(t.roundNumber) ?? [];
     arr.push(t);
     byRound.set(t.roundNumber, arr);
@@ -252,7 +256,7 @@ export function buildSynthesisPrompts(
   const transcript = Array.from(byRound.entries())
     .sort((a, b) => a[0] - b[0])
     .map(([roundNum, turns]) => {
-      const header = isEn
+      const header = debate.studio?.quick ? (isEn ? `## Chat ${roundNum}` : `## 快聊 ${roundNum}`) : isEn
         ? roundNum === 1
           ? `## Round 1 · Blind Opening`
           : `## Round ${roundNum} · Debate & Cross-Examination`
@@ -303,7 +307,9 @@ export function buildSynthesisPrompts(
         ].join("\n")
       : "";
 
-    const systemPrompt = [
+    const systemPrompt = debate.studio?.quick
+      ? ["You are the Chief Synthesizer. Recap the chat in English within 200 characters. Include the decision, remaining dispute and next step.", statusLine, memoryInstruction].join("\n")
+      : [
       `You are the Chief Synthesizer of this roundtable forum. Produce the final actionable decision report from the complete transcript.`,
       statusLine,
       `Respond in clear English Markdown containing these sections:`,
@@ -346,7 +352,9 @@ export function buildSynthesisPrompts(
       ].join("\n")
     : "";
 
-  const systemPrompt = [
+  const systemPrompt = debate.studio?.quick
+    ? ["你是首席综合官。快聊总结不超过200字，仅保留结论、分歧与下一步。", statusLine, memoryInstruction].join("\n")
+    : [
     `你是圆桌论坛的首席综合官（Synthesizer）。你的职责是基于全部辩论记录，为用户产出最终可落地的决策方案。`,
     statusLine,
     `请用简体中文输出结构清晰的 Markdown 文档，包含以下章节：`,
@@ -370,5 +378,40 @@ export function buildSynthesisPrompts(
   ]
     .filter(Boolean)
     .join("\n\n");
+  return { systemPrompt, userPrompt };
+}
+
+// Only public positions cross seats. Keep a short, chronological record of older decisions.
+function publicNotes(debate: DebateRecord, turns: TurnRecord[]) {
+  if (!turns.length) return "";
+  const rows = turns.map(t => {
+    const p = debate.participants.find(p => p.id === t.participantId);
+    const point = t.stance?.summary || t.content;
+    const disputes = t.stance?.disagreements.join(" / ") || "";
+    return `R${t.roundNumber} ${labelForTurn(debate, p, t)}: ${point.slice(0, 180)} | ${disputes.slice(0, 120)}`;
+  });
+  return (debate.language === "en" ? "Earlier public positions / disputes" : "早前公开观点与分歧") + "\n" + rows.slice(-60).join("\n");
+}
+
+export function buildChatPrompts(debate: DebateRecord, p: ParticipantConfig, history: TurnRecord[], round: number, memory: string) {
+  const en = debate.language === "en";
+  const done = history.filter(t => t.status === "done" && t.roundType !== "synthesis" && t.roundNumber <= round);
+  const older = done.filter(t => t.roundType !== "human" && t.roundNumber < round - 1);
+  const recent = done.filter(t => t.roundType === "human" || t.roundNumber >= round - 1);
+  const systemPrompt = [
+    en ? "Chat naturally. Respond to the last point with one concrete reason. No essay or headings. At most 200 characters. Respect human constraints."
+      : "像真人聊天一样接上前一句，讲清一个观点和理由。100到200字以内，不写长文、标题或清单。优先遵守用户约束。",
+    getParticipantLabel(debate, p), p.roleHint,
+  ].filter(Boolean).join("\n");
+  const userPrompt = [
+    formatContextBlock(debate), memory, publicNotes(debate, older),
+    ...recent.map(t => {
+      const speaker = t.roundType === "human" ? (en ? "User" : "用户") :
+        labelForTurn(debate, debate.participants.find(p => p.id === t.participantId), t);
+      return `R${t.roundNumber} ${speaker}: ${t.content}`;
+    }),
+    round > 1 && (en ? "Append a stance block. Only agree if fully resolved." : "发言后附立场块。只有完全解决分歧才填 agree。"),
+    round > 1 && '```stance\n{"status":"agree|conditional_agree|disagree","summary":"…","agreements":[],"disagreements":[]}\n```',
+  ].filter(Boolean).join("\n\n");
   return { systemPrompt, userPrompt };
 }
