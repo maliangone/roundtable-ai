@@ -40,6 +40,7 @@ export default function App() {
   const [running, setRunning] = useState(false);
   const [synthesisStale, setSynthesisStale] = useState(false);
   const [notices, setNotices] = useState<Record<string, string[]>>({});
+  const [mapVersion, setMapVersion] = useState(0);
   const [streamKey, setStreamKey] = useState(0);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -227,6 +228,7 @@ export default function App() {
       setNotices((prev) => ({ ...prev, [turnId]: [...(prev[turnId] ?? []), message] }));
     });
 
+    es.addEventListener("map_updated", () => setMapVersion(v => v + 1));
     es.addEventListener("turn_done", (e) => {
       const data = parse(e as MessageEvent);
       const turn = data.turn as Turn | undefined;
@@ -348,7 +350,7 @@ export default function App() {
     topic: string;
     context?: string;
     maxRounds: number;
-    studio?: { quick?: boolean; host?: boolean; workerId?: string; workerModel?: string; audit?: boolean };
+    studio?: { quick?: boolean; host?: boolean; scoring?: boolean; workerId?: string; workerModel?: string; audit?: boolean };
     anonymousMode: boolean;
     searchMode: SearchMode;
     projectId?: string | null;
@@ -619,6 +621,7 @@ export default function App() {
               turns={turns}
               running={running}
               synthesisStale={synthesisStale}
+              mapVersion={mapVersion}
               notices={notices}
               onOpenProjectKb={(id) => setKbProjectId(id)}
               onInterject={handleInterject}

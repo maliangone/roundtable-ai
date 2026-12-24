@@ -1,3 +1,4 @@
+import { HelperPanel } from "./HelperSettings.tsx";
 import { useState } from "react";
 import {
   CheckCircle2,
@@ -352,6 +353,7 @@ export function ProviderSettings({
             </div>
           )}
 
+          {tab === "subscriptions" && <HelperPanel providers={providers} value={settings?.helpers} refresh={onRefresh} />}
           {tab !== "search" && providers.some((p) => p.enabled) && (
             <div className="mb-5 rounded-xl border border-emerald-200/80 bg-emerald-50/40 px-4 py-3">
               <div className="mb-2 flex items-center justify-between gap-2">

@@ -1,4 +1,6 @@
+import { Credits } from "./Credits.tsx";
 import { useEffect, useRef, useState } from "react";
+import { ViewpointMap } from "./ViewpointMap.tsx";
 import { Square, Volume2 } from "lucide-react";
 import { api, type Debate, type Turn } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
@@ -59,44 +61,45 @@ export function ReadAloud({ text }: { text: string }) {
   </button>;
 }
 
-export function Studio({ debate, turns, running, jump }: {
+export function Studio({ debate, turns, running, jump, ask, mapVersion }: {
+  mapVersion: number;
+  ask: (question: string) => void;
   debate: Debate; turns: Turn[]; running: boolean; jump: (id: string, round: number) => void;
 }) {
   const { tr } = useI18n();
   const [calls, setCalls] = useState<Awaited<ReturnType<typeof api.calls>>>([]);
+  const [details, setDetails] = useState<Record<number, Awaited<ReturnType<typeof api.callDetail>>>>({});
   const [error, setError] = useState(false);
   const { host, workerId, audit } = debate.studio ?? {};
-  const progress = turns.map(t => t.id + t.status).join();
+  const progress = turns.filter(t => t.status !== "streaming").map(t => t.id + t.status).join();
   useEffect(() => {
     if (!host && !workerId && !audit) return;
     let stale = false;
-    api.calls(debate.id).then(rows => {
+    const timer = setTimeout(() => api.calls(debate.id).then(rows => {
       if (!stale) { setCalls(rows); setError(false); }
-    }).catch(() => { if (!stale) setError(true); });
-    return () => { stale = true; };
-  }, [debate.id, progress, running, host, workerId, audit]);
+    }).catch(() => { if (!stale) setError(true); }), 100);
+    return () => { stale = true; clearTimeout(timer); };
+  }, [debate.id, progress, running, host, workerId, audit, mapVersion]);
 
-  const auxiliary = calls.filter(c => c.kind === "host" || c.kind === "codex");
+  const auxiliary = calls.filter(c => c.kind === "host" || c.kind === "codex" || c.kind.startsWith("helper/"));
   const extraTokens = auxiliary.reduce((n, c) => n + (c.usage ? JSON.parse(c.usage)?.totalTokens ?? 0 : 0), 0);
+  const cache = auxiliary.reduce((sum, c) => {
+    const u = c.usage && JSON.parse(c.usage);
+    if (typeof u?.cachedInputTokens === "number") {
+      sum.read += u.cachedInputTokens;
+      sum.input += u.inputTokens;
+    }
+    return sum;
+  }, { read: 0, input: 0 });
   const rounds = Array.from({ length: debate.currentRound || 1 }, (_, i) => i + 1);
   return <details open={true} className="rounded-xl border border-stone-200 bg-white p-3 text-xs text-stone-700">
-    <summary className="cursor-pointer font-medium">{tr("实时观点与分歧", "Live positions and disputes")} · R{rounds.length}
+    <summary className="cursor-pointer font-medium">{tr("实时观点图", "Live discussion map")} · R{rounds.length}
       {audit && tr(" · 上下文审计", " · Context audit")}</summary>
     <div className="mt-1 space-y-2 sm:mt-3">
-      <table className="w-full table-fixed text-left">
-        <thead><tr><th className="w-1/4">{tr("席位", "Seat")}</th><th>{tr("最新观点 / 主持追问", "Latest point / chair question")}</th><th className="w-1/4">{tr("分歧", "Disputes")}</th></tr></thead>
-        <tbody>{debate.participants.map(p => {
-          const last = turns.findLast(t => t.participantId === p.id && t.status === "done" && t.roundType !== "synthesis");
-          const note = last && calls.findLast(c => c.kind === "host" && c.turnId === last.id)?.result;
-          const point = note || last?.stance?.summary || last?.content || "…";
-          return <tr key={p.id} className="border-t border-stone-100 align-top">
-            <td className="break-words py-2 pr-2">{p.anonymousLabel} · {p.displayName}</td>
-            <td className="break-words py-2 pr-2">{note && <b className="text-indigo-700">{tr("主持 · ", "Chair · ")}</b>}
-              {point.slice(0, 200)}{point.length > 200 && "…"}</td>
-            <td className="break-words py-2">{last?.stance?.disagreements.join(" / ").slice(0, 100) || "—"}</td>
-          </tr>;
-        })}</tbody>
-      </table>
+      <ViewpointMap debate={debate} turns={turns} calls={calls} jump={jump} ask={ask} />
+      {debate.studio?.scoring && <Credits debate={debate} turns={turns} calls={calls} jump={jump} />}
+      <details>
+        <summary className="cursor-pointer">{tr("轮次与分歧", "Rounds and disputes")} · {rounds.length}</summary>
       {rounds.map(round => {
         const seats = turns.filter(t => t.roundNumber === round && t.participantId && t.roundType !== "synthesis");
         const disputes = [...new Set(seats.flatMap(t => t.stance?.disagreements ?? []))];
@@ -123,17 +126,25 @@ export function Studio({ debate, turns, running, jump }: {
           </details>}
         </div>;
       })}
-      {auxiliary.length > 0 && <p>{tr("主持与小兵另计", "Additional host and helper usage")} · {auxiliary.length} {tr("次调用", "calls")} · {extraTokens.toLocaleString()} {tr("个已报告 token", "reported tokens")}</p>}
+      </details>
+      {auxiliary.length > 0 && <p>{tr("主持与小兵另计", "Additional host and helper usage")} · {auxiliary.length} {tr("次调用", "calls")} · {extraTokens.toLocaleString()} {tr("个已报告 token", "reported tokens")}
+        {cache.input > 0 && ` · ${tr("缓存命中", "Cache hit")} ${(100 * cache.read / cache.input).toFixed(1)}%`}</p>}
       {error && <p>{tr("无法加载调用记录", "Unable to load calls")}</p>}
       {calls.length > 0 && <details>
         <summary className="cursor-pointer">{tr("调用记录", "Calls")} · {calls.length}</summary>
-        {calls.map(c => <details key={c.id} className="ml-2 mt-1">
+        {calls.map(row => {
+          const c = { ...row, ...details[row.id] };
+          return <details key={c.id} className="ml-2 mt-1" onToggle={e => {
+            if (!e.currentTarget.open || !audit || (details[c.id] && c.usage !== null)) return;
+            api.callDetail(debate.id, c.id).then(value => setDetails(prev => ({ ...prev, [c.id]: value })))
+              .catch(() => setError(true));
+          }}>
           <summary className="cursor-pointer">#{c.id} · R{c.roundNumber} · {c.kind} · {c.model} · {turns.find(t => t.id === c.turnId)?.anonymousLabel}</summary>
           <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded bg-stone-50 p-2">
             {c.prompts && ["systemPrompt", "userPrompt"].map(k => k + "\n" + JSON.parse(c.prompts!)[k] + "\n\n")}
             {c.result}{"\n"}{c.usage}
           </pre>
-        </details>)}
+        </details>; })}
       </details>}
     </div>
   </details>;

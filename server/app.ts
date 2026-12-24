@@ -1,4 +1,4 @@
-import { listCalls } from "./debate/studio.ts";
+import { callDetail, listCalls } from "./debate/studio.ts";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -86,6 +86,14 @@ const updateProviderSchema = createProviderSchema.partial().extend({
 });
 
 const updateSettingsSchema = z.object({
+  helpers: z.object({
+    selection: z.string().trim().min(1).max(80),
+    profiles: z.array(z.object({
+      providerId: z.string().min(1).max(80),
+      model: z.string().trim().min(1).max(160).optional(),
+      effort: reasoningEffortSchema,
+    })).max(32),
+  }).optional(),
   search: z
     .object({
       backend: z.enum(["ddg", "tavily", "brave", "exa", "searxng"]).optional(),
@@ -105,6 +113,7 @@ const createDebateSchema = z.object({
   context: z.string().max(16000).optional(),
   studio: z.object({
     quick: z.boolean().optional(),
+    scoring: z.boolean().optional(),
     host: z.boolean().optional(),
     workerId: z.string().min(1).optional(),
     workerModel: z.string().trim().min(1).max(160).optional(),
@@ -456,6 +465,7 @@ export function createApp(opts?: {
             : current.search.exaApiKey,
         searxngUrl: d.search?.searxngUrl ?? current.search.searxngUrl,
       },
+      helpers: d.helpers ?? current.helpers,
       defaultMaxRounds: d.defaultMaxRounds ?? current.defaultMaxRounds,
       defaultAnonymousMode: d.defaultAnonymousMode ?? current.defaultAnonymousMode,
       defaultSearchMode: (d.defaultSearchMode as SearchMode | undefined) ?? current.defaultSearchMode,
@@ -656,7 +666,13 @@ export function createApp(opts?: {
 
   app.get("/api/debates/:id/calls", (c) => {
     c.header("Cache-Control", "no-store");
-    return c.json(listCalls(c.req.param("id")));
+    return c.json(listCalls(c.req.param("id"), true));
+  });
+
+  app.get("/api/debates/:id/calls/:callId", (c) => {
+    c.header("Cache-Control", "no-store");
+    const row = callDetail(c.req.param("id"), Number(c.req.param("callId")));
+    return row ? c.json(row) : c.json({ error: "Call not found" }, 404);
   });
 
   app.get("/api/debates/:id", (c) => {

@@ -261,7 +261,7 @@ describe("Codex second re-audit High & Medium fixes", () => {
       if (input.systemPrompt.includes("独立盲答")) {
         return { text: "opening", toolEvents: [], citations: [] };
       }
-      if (input.systemPrompt.includes("第 3 轮") && failR3) {
+      if (input.userPrompt.includes("当前是第 3 轮") && failR3) {
         throw new Error("all failed in R3");
       }
       return {
@@ -459,7 +459,7 @@ describe("Codex second re-audit High & Medium fixes", () => {
         roundsSeen.push(1);
         return { text: "r1", toolEvents: [], citations: [] };
       }
-      const m = input.systemPrompt.match(/第\s*(\d+)\s*轮/);
+      const m = input.userPrompt.match(/当前是第\s*(\d+)\s*轮/);
       const r = m ? Number(m[1]) : 0;
       roundsSeen.push(r);
       const status = r === 2 ? "agree" : "disagree";

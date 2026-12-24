@@ -1,3 +1,4 @@
+import { ratings } from "../../shared/credits.ts";
 import type { Citation, DebateRecord, ParticipantConfig, Stance, StanceStatus, TurnRecord } from "../types.ts";
 import { normalizeWatchlist } from "../project/memory.ts";
 
@@ -44,12 +45,14 @@ function normalizeStanceObject(obj: unknown): Stance | null {
     return null;
   }
 
+  const reviews = ratings(rec.reviews);
   const watchlist = normalizeWatchlist(rec.watchlist);
   return {
     status: rawStatus,
     agreements,
     disagreements,
     summary: typeof rec.summary === "string" ? rec.summary.trim() : "",
+    ...(reviews.length ? { reviews } : {}),
     ...(watchlist !== undefined ? { watchlist } : {}),
   };
 }

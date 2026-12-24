@@ -76,6 +76,7 @@ export interface DiscoveryResult {
 }
 
 export interface AppSettings {
+  helpers?: import("../shared/helpers.ts").HelperSettings;
   search: {
     backend: SearchBackend;
     hasTavilyKey: boolean;
@@ -122,6 +123,7 @@ export interface ToolEvent {
 }
 
 export interface Stance {
+  reviews?: import("../shared/credits.ts").Rating[];
   status: "agree" | "conditional_agree" | "disagree" | "unknown";
   agreements: string[];
   disagreements: string[];
@@ -236,7 +238,7 @@ export interface DebateSummary {
 }
 
 export interface Debate {
-  studio?: { quick?: boolean; host?: boolean; workerId?: string; workerModel?: string; audit?: boolean };
+  studio?: { quick?: boolean; host?: boolean; scoring?: boolean; workerId?: string; workerModel?: string; audit?: boolean };
   id: string;
   title: string;
   topic: string;
@@ -373,6 +375,8 @@ export const api = {
     req<{ debates: DebateSummary[] }>(
       projectId ? `/api/debates?projectId=${encodeURIComponent(projectId)}` : "/api/debates"
     ),
+  callDetail: (id: string, callId: number) =>
+    req<{ prompts: string | null; result: string | null }>(`/api/debates/${encodeURIComponent(id)}/calls/${callId}`),
   calls: (id: string) =>
     req<Array<{ id: number; roundNumber: number; turnId: string | null; kind: string; model: string;
       prompts: string | null; result: string | null; usage: string | null }>>(`/api/debates/${encodeURIComponent(id)}/calls`),
@@ -382,7 +386,7 @@ export const api = {
     topic: string;
     context?: string;
     maxRounds: number;
-    studio?: { quick?: boolean; host?: boolean; workerId?: string; workerModel?: string; audit?: boolean };
+    studio?: { quick?: boolean; host?: boolean; scoring?: boolean; workerId?: string; workerModel?: string; audit?: boolean };
     anonymousMode: boolean;
     searchMode: SearchMode;
     language?: DebateLanguage;

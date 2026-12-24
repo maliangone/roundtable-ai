@@ -48,6 +48,7 @@ import {
 } from "./SessionStatsPanel.tsx";
 
 interface DebateViewProps {
+  mapVersion: number;
   debate: Debate;
   project: ProjectSummary | null;
   providers: Provider[];
@@ -403,6 +404,7 @@ function SourcesFooter({ sources }: { sources: Citation[] }) {
 }
 
 export function DebateView({
+  mapVersion,
   debate,
   project,
   providers,
@@ -418,6 +420,7 @@ export function DebateView({
   onCancel,
 }: DebateViewProps) {
   const { locale, tr } = useI18n();
+  const interjectRef = useRef<HTMLInputElement>(null);
   const [interjectText, setInterjectText] = useState("");
   const [sending, setSending] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -1223,7 +1226,7 @@ export function DebateView({
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-2 py-3 sm:px-5 sm:py-4 lg:px-6">
         <div className="mx-auto max-w-[1440px] space-y-4 animate-fade-in">
           {/* Expandable Session Stats & Trajectory Drawers */}
-          <Studio key={debate.id} debate={debate} turns={turns} running={running} jump={handleJumpToTurn} />
+          <Studio ask={q => { setInterjectText(prev => prev ? prev + " " + q : q); interjectRef.current?.focus(); }} mapVersion={mapVersion} key={debate.id} debate={debate} turns={turns} running={running} jump={handleJumpToTurn} />
           {showStats && <SessionStatsPanel stats={stats} />}
           {showTrajectory && (
             <DebateTrajectory
@@ -1340,6 +1343,7 @@ export function DebateView({
         <div className="mx-auto flex max-w-[1440px] items-center gap-2">
           <input
             type="text"
+            ref={interjectRef}
             value={interjectText}
             onChange={(e) => setInterjectText(e.target.value)}
             onKeyDown={(e) => {

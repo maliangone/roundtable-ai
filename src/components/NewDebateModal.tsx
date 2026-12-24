@@ -1,3 +1,4 @@
+import { helpers } from "../../shared/helpers.ts";
 import { useEffect, useState } from "react";
 import {
   ChevronDown,
@@ -92,7 +93,7 @@ interface NewDebateProps {
     topic: string;
     context?: string;
     maxRounds: number;
-    studio?: { quick?: boolean; host?: boolean; workerId?: string; workerModel?: string; audit?: boolean };
+    studio?: { quick?: boolean; host?: boolean; scoring?: boolean; workerId?: string; workerModel?: string; audit?: boolean };
     anonymousMode: boolean;
     searchMode: SearchMode;
     projectId?: string | null;
@@ -138,11 +139,12 @@ export function NewDebateComposer({
   const [creatingProj, setCreatingProj] = useState(false);
   const [newProjName, setNewProjName] = useState("");
   const [quick, setQuick] = useState(false);
+  const [scoring, setScoring] = useState(true);
   const [host, setHost] = useState(false);
-  const [workerModel, setWorkerModel] = useState("");
-  const [worker, setWorker] = useState(false);
+  const [workerOverride, setWorkerOverride] = useState("");
   const [audit, setAudit] = useState(false);
-  const codex = enabledProviders.find(p => p.protocol === "codex-cli");
+  const workerId = workerOverride || settings?.helpers?.selection || "off";
+  const available = helpers(providers, "auto");
   const [maxRounds, setMaxRounds] = useState(
     Math.min(Math.max(initialDraft?.maxRounds ?? settings?.defaultMaxRounds ?? 3, 2), 6)
   );
@@ -368,8 +370,7 @@ export function NewDebateComposer({
         topic: topic.trim(),
         context: context.trim() || undefined,
         maxRounds,
-        studio: { quick, host, workerId: worker ? codex?.id : undefined,
-          workerModel: worker && codex ? workerModel.trim() || codex.defaultModel : undefined, audit },
+        studio: { quick, host, scoring: scoring && (!quick || host), workerId, audit },
         anonymousMode,
         searchMode,
         projectId: projectId || null,
@@ -631,14 +632,27 @@ export function NewDebateComposer({
               </div>
 
               <div className="grid gap-2 rounded-xl border border-stone-200 p-3 text-xs text-stone-700">
-                <label><input type="checkbox" checked={host} onChange={e => setHost(e.target.checked)} /> {tr("总结模型兼任主持，每次发言后额外调用一次，概括观点并追问", "Use judge as host. One extra call per speech for a takeaway and follow-up.")}</label>
-                <label><input type="checkbox" checked={worker && !!codex} disabled={!codex} onChange={e => setWorker(e.target.checked)} /> {tr("Codex 小兵 · 各席按需调用只读 CLI 做计算或联网搜索，每轮每席最多一次", "Codex helper · optional calculation or web search, once per seat per round")} {!codex && tr("（需启用 Codex CLI）", "(enable Codex CLI)")}</label>
-                {worker && codex && <label>{tr("小兵模型", "Helper model")}
-                  <input className="mx-2 rounded border p-1" list="helper-models" value={workerModel}
-                    onChange={e => setWorkerModel(e.target.value)} placeholder={codex.defaultModel} />
-                  <datalist id="helper-models">{codex.models.map(m => <option value={m} key={m} />)}</datalist>
-                  {tr("会发送子任务给 Codex，可能产生额外费用。", "Sends subtasks to Codex. Additional usage may apply.")}
-                </label>}
+                <label><input type="checkbox" checked={host} onChange={e => setHost(e.target.checked)} /> {tr("总结模型兼任主持，每轮额外调用一次，更新观点图并追问", "Use judge as host. One extra call per round for the map and follow-up.")}</label>
+                <label><input type="checkbox" checked={scoring && (!quick || host)} disabled={quick && !host}
+                  onChange={e => setScoring(e.target.checked)} /> {quick
+                    ? tr("快聊仅由主持评分，需开启主持", "Chat ratings require the chair")
+                    : tr("发言评分 · 下一轮席位互评，开启主持后加入主持分", "Speech credits · next-round peer ratings plus optional chair ratings")}</label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label>{tr("本场共享小兵", "Helper for this debate")}
+                    <select className="mx-2 rounded-lg border border-stone-200 bg-white p-1.5"
+                      value={workerId} onChange={e => setWorkerOverride(e.target.value)}>
+                      <option value="off">{tr("关闭", "Off")}</option>
+                      <option value="auto">{tr("自动选择", "Automatic")}</option>
+                      {available.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                      {workerId !== "auto" && workerId !== "off" && !available.some(p => p.id === workerId) &&
+                        <option value={workerId}>{tr("不可用", "Unavailable")}</option>}
+                    </select>
+                  </label>
+                  <button type="button" className="text-blue-700" onClick={() => onOpenSettings("subscriptions")}>
+                    {tr("设置小兵模型与思考深度", "Configure model and effort")}
+                  </button>
+                  {workerId === "auto" && <span>{tr("失败会转交其他已启用的 CLI，可能额外计费。", "Fallback shares tasks with other enabled CLIs and may incur charges.")}</span>}
+                </div>
                 <label><input type="checkbox" checked={audit} onChange={e => setAudit(e.target.checked)} /> {tr("上下文审计 · 本地明文保存提示词和工具回复，删除讨论时清除", "Audit context · save prompts and helper replies locally in plaintext until debate deletion")}</label>
               </div>
 

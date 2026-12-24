@@ -66,6 +66,15 @@ describe("Hono HTTP API", () => {
     expect(delRes.status).toBe(200);
   });
 
+  test("persists shared helper choices independently of search settings and validates effort", async () => {
+    const save = (data: unknown) => app.request("/api/settings", { method: "PUT", body: JSON.stringify(data) });
+    const helpers = { selection: "auto", profiles: [{ providerId: "cli", model: "mini", effort: "low" }] };
+    expect((await save({ helpers })).status).toBe(200);
+    await save({ search: { backend: "ddg" } });
+    expect((await (await app.request("/api/settings")).json()).settings.helpers).toEqual(helpers);
+    expect((await save({ helpers: { ...helpers, profiles: [{ providerId: "cli", effort: "invalid" }] } })).status).toBe(400);
+  });
+
   test("settings endpoint masks search API keys", async () => {
     const res = await app.request("/api/settings", {
       method: "PUT",
