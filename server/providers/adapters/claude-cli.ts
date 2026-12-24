@@ -233,6 +233,33 @@ export async function runClaudeCli(input: ModelRunInput): Promise<ModelRunResult
           if (!streamedAnyDelta && typeof msg.result === "string" && msg.result.length > 0) {
             resultFallbackText = msg.result;
           }
+          const u = msg.usage as Record<string, unknown> | undefined;
+          if (u && typeof u === "object") {
+            const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+            const cacheRead = num(u.cache_read_input_tokens);
+            const cacheCreate = num(u.cache_creation_input_tokens);
+            // Anthropic input_tokens excludes cache read/creation tokens
+            const inputTokens = num(u.input_tokens) + cacheRead + cacheCreate;
+            const outputTokens = num(u.output_tokens);
+            const apiCalls = Math.max(1, num(msg.num_turns) || 1);
+            const costUsd =
+              typeof msg.total_cost_usd === "number" && Number.isFinite(msg.total_cost_usd)
+                ? msg.total_cost_usd
+                : undefined;
+            collector.addUsage({
+              apiCalls,
+              inputTokens,
+              outputTokens,
+              totalTokens: inputTokens + outputTokens,
+              ...(typeof u.cache_read_input_tokens === "number"
+                ? { cachedInputTokens: cacheRead }
+                : {}),
+              ...(typeof u.cache_creation_input_tokens === "number" && cacheCreate > 0
+                ? { cacheCreationTokens: cacheCreate }
+                : {}),
+              ...(costUsd !== undefined ? { costUsd } : {}),
+            });
+          }
         }
       }
     });

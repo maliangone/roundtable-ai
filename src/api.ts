@@ -98,6 +98,17 @@ export interface Citation {
   source?: "native" | "local";
 }
 
+export interface TurnUsage {
+  apiCalls: number;
+  inputTokens: number;
+  outputTokens: number;
+  cachedInputTokens?: number;
+  cacheCreationTokens?: number;
+  reasoningTokens?: number;
+  totalTokens: number;
+  costUsd?: number;
+}
+
 export interface ToolEvent {
   id: string;
   name: string;
@@ -206,6 +217,7 @@ export interface Turn {
   status: "streaming" | "done" | "error";
   errorMessage: string | null;
   durationMs: number;
+  usage?: TurnUsage | null;
   createdAt: number;
 }
 

@@ -110,6 +110,13 @@ export async function runAnthropic(input: ModelRunInput): Promise<ModelRunResult
       let assistantText = "";
       let stopReason = "";
       let sawMessageStop = false;
+      let sawStepUsage = false;
+      let stepInput = 0;
+      let stepCacheRead = 0;
+      let stepCacheCreate = 0;
+      let stepOutput = 0;
+      let hasCacheReadField = false;
+      let hasCacheCreateField = false;
       const rawAssistantBlocks: Array<Record<string, unknown>> = [];
       const activeTextBlocks = new Map<number, string>();
       const activeThinkingBlocks = new Map<number, { thinking: string; signature: string }>();
@@ -128,7 +135,33 @@ export async function runAnthropic(input: ModelRunInput): Promise<ModelRunResult
           return;
         }
         const type = String(msg.type ?? eventName ?? "");
-        if (type === "content_block_start") {
+        if (type === "message_start") {
+          const messageObj = msg.message as { usage?: Record<string, unknown> } | undefined;
+          const u = messageObj?.usage;
+          if (u && typeof u === "object") {
+            sawStepUsage = true;
+            if (typeof u.input_tokens === "number" && Number.isFinite(u.input_tokens)) {
+              stepInput = u.input_tokens;
+            }
+            if (
+              typeof u.cache_read_input_tokens === "number" &&
+              Number.isFinite(u.cache_read_input_tokens)
+            ) {
+              hasCacheReadField = true;
+              stepCacheRead = u.cache_read_input_tokens;
+            }
+            if (
+              typeof u.cache_creation_input_tokens === "number" &&
+              Number.isFinite(u.cache_creation_input_tokens)
+            ) {
+              hasCacheCreateField = true;
+              stepCacheCreate = u.cache_creation_input_tokens;
+            }
+            if (typeof u.output_tokens === "number" && Number.isFinite(u.output_tokens)) {
+              stepOutput = u.output_tokens;
+            }
+          }
+        } else if (type === "content_block_start") {
           const idx = typeof msg.index === "number" ? msg.index : -1;
           const block = (msg.content_block ?? {}) as Record<string, unknown>;
           activeRawBlocks.set(idx, structuredClone(block));
@@ -238,6 +271,30 @@ export async function runAnthropic(input: ModelRunInput): Promise<ModelRunResult
           if (typeof delta.stop_reason === "string" && delta.stop_reason) {
             stopReason = delta.stop_reason;
           }
+          const u = msg.usage as Record<string, unknown> | undefined;
+          if (u && typeof u === "object") {
+            sawStepUsage = true;
+            if (typeof u.input_tokens === "number" && Number.isFinite(u.input_tokens)) {
+              stepInput = u.input_tokens;
+            }
+            if (
+              typeof u.cache_read_input_tokens === "number" &&
+              Number.isFinite(u.cache_read_input_tokens)
+            ) {
+              hasCacheReadField = true;
+              stepCacheRead = u.cache_read_input_tokens;
+            }
+            if (
+              typeof u.cache_creation_input_tokens === "number" &&
+              Number.isFinite(u.cache_creation_input_tokens)
+            ) {
+              hasCacheCreateField = true;
+              stepCacheCreate = u.cache_creation_input_tokens;
+            }
+            if (typeof u.output_tokens === "number" && Number.isFinite(u.output_tokens)) {
+              stepOutput = u.output_tokens;
+            }
+          }
         } else if (type === "message_stop") {
           sawMessageStop = true;
         } else if (type === "error") {
@@ -245,6 +302,21 @@ export async function runAnthropic(input: ModelRunInput): Promise<ModelRunResult
           throw new Error(err.message || "Anthropic 流返回错误");
         }
       });
+
+      if (sawStepUsage) {
+        // Anthropic input_tokens excludes cache read & creation tokens
+        const inputTokens = stepInput + stepCacheRead + stepCacheCreate;
+        collector.addUsage({
+          apiCalls: 1,
+          inputTokens,
+          outputTokens: stepOutput,
+          totalTokens: inputTokens + stepOutput,
+          ...(hasCacheReadField ? { cachedInputTokens: stepCacheRead } : {}),
+          ...(hasCacheCreateField && stepCacheCreate > 0
+            ? { cacheCreationTokens: stepCacheCreate }
+            : {}),
+        });
+      }
 
       if (!sawMessageStop) {
         throw new Error("Anthropic 流在 message_stop 之前中断");

@@ -238,7 +238,9 @@ export default function App() {
       const data = parse(e as MessageEvent);
       const turn = data.turn as Turn | undefined;
       if (!turn) return;
-      setTurns((prev) => [...prev, turn]);
+      setTurns((prev) =>
+        prev.some((t) => t.id === turn.id) ? prev.map((t) => (t.id === turn.id ? turn : t)) : [...prev, turn]
+      );
     });
 
     es.addEventListener("synthesis_delta", (e) => {

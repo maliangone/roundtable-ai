@@ -98,6 +98,7 @@ export async function runGemini(input: ModelRunInput): Promise<ModelRunResult> {
       const functionCalls: Array<{ id?: string; name: string; args: Record<string, unknown> }> = [];
       let assistantText = "";
       let finishReason = "";
+      let lastUsageMetadata: Record<string, unknown> | null = null;
       let searchQueriesSeen = new Set<string>();
       let groundingUrls: Citation[] = [];
 
@@ -115,6 +116,10 @@ export async function runGemini(input: ModelRunInput): Promise<ModelRunResult> {
         const promptFeedback = msg.promptFeedback as { blockReason?: string } | undefined;
         if (promptFeedback?.blockReason) {
           throw new Error(`Gemini 拦截了请求: ${promptFeedback.blockReason}`);
+        }
+
+        if (msg.usageMetadata && typeof msg.usageMetadata === "object") {
+          lastUsageMetadata = msg.usageMetadata as Record<string, unknown>;
         }
 
         const candidates = msg.candidates as Array<Record<string, unknown>> | undefined;
@@ -177,6 +182,30 @@ export async function runGemini(input: ModelRunInput): Promise<ModelRunResult> {
           }
         }
       });
+
+      if (lastUsageMetadata) {
+        const u = lastUsageMetadata as Record<string, unknown>;
+        const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+        const prompt = num(u.promptTokenCount);
+        const cached = num(u.cachedContentTokenCount);
+        const candidates = num(u.candidatesTokenCount);
+        const thoughts = num(u.thoughtsTokenCount);
+        const inputTokens = Math.max(prompt, cached);
+        const outputTokens = candidates + thoughts;
+        const totalTokens = num(u.totalTokenCount) || inputTokens + outputTokens;
+        collector.addUsage({
+          apiCalls: 1,
+          inputTokens,
+          outputTokens,
+          totalTokens,
+          ...(typeof u.cachedContentTokenCount === "number"
+            ? { cachedInputTokens: cached }
+            : {}),
+          ...(typeof u.thoughtsTokenCount === "number" && thoughts > 0
+            ? { reasoningTokens: thoughts }
+            : {}),
+        });
+      }
 
       // Complete EVERY started Google search query ID so none remain stuck in "running" (#22)
       if (searchQueriesSeen.size > 0) {

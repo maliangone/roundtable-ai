@@ -189,6 +189,17 @@ export interface Citation {
   source?: "native" | "local";
 }
 
+export interface TurnUsage {
+  apiCalls: number;
+  inputTokens: number;
+  outputTokens: number;
+  cachedInputTokens?: number;
+  cacheCreationTokens?: number;
+  reasoningTokens?: number;
+  totalTokens: number;
+  costUsd?: number;
+}
+
 export interface ToolEvent {
   id: string;
   name: string;
@@ -219,6 +230,7 @@ export interface TurnRecord {
   status: "streaming" | "done" | "error";
   errorMessage: string | null;
   durationMs: number;
+  usage?: TurnUsage | null;
   createdAt: number;
 }
 
@@ -372,6 +384,7 @@ export interface ModelRunResult {
   text: string;
   toolEvents: ToolEvent[];
   citations: Citation[];
+  usage?: TurnUsage;
 }
 
 export type ModelRunner = (input: ModelRunInput) => Promise<ModelRunResult>;

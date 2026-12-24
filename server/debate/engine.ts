@@ -440,6 +440,7 @@ export class DebateManager {
       status: "streaming",
       errorMessage: null,
       durationMs: 0,
+      usage: null,
     });
     updateDebate(debateId, { status: "running" });
 
@@ -453,6 +454,7 @@ export class DebateManager {
       status: "streaming",
       errorMessage: null,
       durationMs: 0,
+      usage: null,
     };
 
     const historyTurns = listTurnsByDebate(debateId).filter((t) => t.id !== target.id);
@@ -823,6 +825,7 @@ export class DebateManager {
         citations: runResult.citations,
         status: "done",
         durationMs,
+        usage: runResult.usage ?? null,
       });
 
       const doneTurn: TurnRecord = {
@@ -834,6 +837,7 @@ export class DebateManager {
         citations: runResult.citations,
         status: "done",
         durationMs,
+        usage: runResult.usage ?? null,
       };
       this.emit(debate.id, "turn_done", { turn: doneTurn });
       return doneTurn;
@@ -1008,6 +1012,7 @@ export class DebateManager {
         citations: allCitations,
         status: "done",
         durationMs,
+        usage: result.usage ?? null,
       });
       updateDebate(debate.id, {
         synthesisContent: finalText,
@@ -1022,6 +1027,7 @@ export class DebateManager {
           citations: allCitations,
           status: "done",
           durationMs,
+          usage: result.usage ?? null,
         },
         sources: allCitations,
       });

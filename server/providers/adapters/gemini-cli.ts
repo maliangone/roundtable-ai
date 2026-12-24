@@ -107,6 +107,56 @@ export async function runGeminiCli(input: ModelRunInput): Promise<ModelRunResult
       } else if (type === "result") {
         if (msg.status === "success") {
           sawResultSuccess = true;
+          const stats = msg.stats as Record<string, unknown> | undefined;
+          if (stats && typeof stats === "object") {
+            const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+            const modelsObj = stats.models as Record<string, Record<string, unknown>> | undefined;
+            if (modelsObj && typeof modelsObj === "object" && Object.keys(modelsObj).length > 0) {
+              let inputTokens = 0;
+              let outputTokens = 0;
+              let cachedInputTokens = 0;
+              let totalTokens = 0;
+              let sawCached = false;
+              let apiCalls = 0;
+              for (const m of Object.values(modelsObj)) {
+                const tok = (m?.tokens ?? m) as Record<string, unknown>;
+                inputTokens += num(tok.prompt ?? tok.input_tokens);
+                outputTokens += num(tok.candidates ?? tok.output_tokens);
+                if (typeof (tok.cached ?? tok.cached_input_tokens) === "number") {
+                  sawCached = true;
+                  cachedInputTokens += num(tok.cached ?? tok.cached_input_tokens);
+                }
+                totalTokens += num(tok.total ?? tok.total_tokens);
+                const api = m?.api as { totalRequests?: number } | undefined;
+                apiCalls += num(api?.totalRequests);
+              }
+              if (inputTokens > 0 || outputTokens > 0 || totalTokens > 0) {
+                collector.addUsage({
+                  apiCalls: Math.max(1, apiCalls || 1),
+                  inputTokens: Math.max(inputTokens, cachedInputTokens),
+                  outputTokens,
+                  totalTokens: totalTokens || Math.max(inputTokens, cachedInputTokens) + outputTokens,
+                  ...(sawCached ? { cachedInputTokens } : {}),
+                });
+              }
+            } else {
+              const inputTokens = num(stats.input_tokens);
+              const outputTokens = num(stats.output_tokens);
+              const cached = stats.cached;
+              const totalTokens = num(stats.total_tokens);
+              if (inputTokens > 0 || outputTokens > 0 || totalTokens > 0) {
+                const cacheRead = typeof cached === "number" && Number.isFinite(cached) ? cached : 0;
+                const normInput = Math.max(inputTokens, cacheRead);
+                collector.addUsage({
+                  apiCalls: 1,
+                  inputTokens: normInput,
+                  outputTokens,
+                  totalTokens: totalTokens || normInput + outputTokens,
+                  ...(typeof cached === "number" ? { cachedInputTokens: cacheRead } : {}),
+                });
+              }
+            }
+          }
         } else {
           const errObj = msg.error as { message?: string } | string | undefined;
           fatalError =

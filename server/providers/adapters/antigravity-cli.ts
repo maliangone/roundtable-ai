@@ -331,6 +331,27 @@ export async function runAntigravityCli(input: ModelRunInput): Promise<ModelRunR
           if (!streamedAnyDelta && typeof res.response === "string" && res.response.length > 0) {
             resultFallbackText = res.response;
           }
+          const u = res.usage as Record<string, unknown> | undefined;
+          if (u && typeof u === "object") {
+            const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+            const cacheRead = num(u.cache_read_tokens);
+            const inputTokens = Math.max(num(u.input_tokens), cacheRead);
+            const outputTokens = num(u.output_tokens);
+            const reasoningTokens =
+              typeof u.thinking_tokens === "number" && Number.isFinite(u.thinking_tokens)
+                ? u.thinking_tokens
+                : undefined;
+            const totalTokens = num(u.total_tokens) || inputTokens + outputTokens;
+            const apiCalls = Math.max(1, num(res.num_turns) || 1);
+            collector.addUsage({
+              apiCalls,
+              inputTokens,
+              outputTokens,
+              totalTokens,
+              ...(typeof u.cache_read_tokens === "number" ? { cachedInputTokens: cacheRead } : {}),
+              ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
+            });
+          }
         } else {
           fatalError = String(res.error ?? `Antigravity CLI 执行失败 (${status || "unknown"})`);
         }

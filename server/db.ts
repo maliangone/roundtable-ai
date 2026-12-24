@@ -23,6 +23,7 @@ import type {
   Stance,
   ToolEvent,
   TurnRecord,
+  TurnUsage,
 } from "./types.ts";
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -138,6 +139,7 @@ function initSchema(db: Database) {
       status TEXT NOT NULL,
       error_message TEXT,
       duration_ms INTEGER NOT NULL DEFAULT 0,
+      usage_json TEXT,
       created_at INTEGER NOT NULL,
       FOREIGN KEY (debate_id) REFERENCES debates(id) ON DELETE CASCADE
     );
@@ -221,6 +223,11 @@ function initSchema(db: Database) {
     db.exec("ALTER TABLE project_decisions ADD COLUMN is_manual INTEGER NOT NULL DEFAULT 0;");
     // Backfill legacy manual decisions that had no source debate provenance (M1)
     db.exec("UPDATE project_decisions SET is_manual = 1 WHERE source_debate_id IS NULL;");
+  }
+  const turnCols = db.query("PRAGMA table_info(turns)").all() as Array<{ name: string }>;
+  const turnColNames = new Set(turnCols.map((c) => c.name));
+  if (!turnColNames.has("usage_json")) {
+    db.exec("ALTER TABLE turns ADD COLUMN usage_json TEXT;");
   }
 }
 
@@ -576,6 +583,7 @@ interface TurnRow {
   status: string;
   error_message: string | null;
   duration_ms: number;
+  usage_json: string | null;
   created_at: number;
 }
 
@@ -598,6 +606,7 @@ function rowToTurn(row: TurnRow): TurnRecord {
     status: row.status as "streaming" | "done" | "error",
     errorMessage: row.error_message,
     durationMs: row.duration_ms,
+    usage: parseJson<TurnUsage | null>(row.usage_json, null),
     createdAt: row.created_at,
   };
 }
@@ -609,8 +618,8 @@ export function insertTurn(t: Omit<TurnRecord, "createdAt"> & { createdAt?: numb
       `INSERT INTO turns (
         id, debate_id, round_number, round_type, participant_id, provider_id,
         model, display_name, anonymous_label, content, raw_content, stance_json,
-        tool_events_json, citations_json, status, error_message, duration_ms, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        tool_events_json, citations_json, status, error_message, duration_ms, usage_json, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       t.id,
@@ -630,6 +639,7 @@ export function insertTurn(t: Omit<TurnRecord, "createdAt"> & { createdAt?: numb
       t.status,
       t.errorMessage,
       t.durationMs,
+      t.usage ? JSON.stringify(t.usage) : null,
       createdAt
     );
   const row = getDb().query("SELECT * FROM turns WHERE id = ?").get(t.id) as TurnRow;
@@ -647,6 +657,7 @@ export function updateTurn(
     status: "streaming" | "done" | "error";
     errorMessage: string | null;
     durationMs: number;
+    usage: TurnUsage | null;
   }>
 ): void {
   const sets: string[] = [];
@@ -682,6 +693,10 @@ export function updateTurn(
   if (patch.durationMs !== undefined) {
     sets.push("duration_ms = ?");
     params.push(patch.durationMs);
+  }
+  if (patch.usage !== undefined) {
+    sets.push("usage_json = ?");
+    params.push(patch.usage ? JSON.stringify(patch.usage) : null);
   }
   if (sets.length === 0) return;
   params.push(id);

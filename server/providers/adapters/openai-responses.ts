@@ -92,9 +92,33 @@ export async function runOpenAIResponses(input: ModelRunInput): Promise<ModelRun
 
       const type = String(msg.type ?? eventName ?? "");
       if (type === "response.completed") {
-        const respStatus = (msg.response as { status?: string } | undefined)?.status;
+        const resp = msg.response as Record<string, unknown> | undefined;
+        const respStatus = typeof resp?.status === "string" ? resp.status : undefined;
         if (respStatus && respStatus !== "completed") {
           throw new Error(`Responses 未正常完成 (${respStatus})`);
+        }
+        const u = resp?.usage as Record<string, unknown> | undefined;
+        if (u && typeof u === "object") {
+          const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+          const inDetails = u.input_tokens_details as Record<string, unknown> | undefined;
+          const outDetails = u.output_tokens_details as Record<string, unknown> | undefined;
+          const inputTokens = num(u.input_tokens);
+          const outputTokens = num(u.output_tokens);
+          const totalTokens = num(u.total_tokens) || inputTokens + outputTokens;
+          const rawCached = inDetails?.cached_tokens;
+          const rawReasoning = outDetails?.reasoning_tokens;
+          collector.addUsage({
+            apiCalls: 1,
+            inputTokens,
+            outputTokens,
+            totalTokens,
+            ...(typeof rawCached === "number" && Number.isFinite(rawCached)
+              ? { cachedInputTokens: rawCached }
+              : {}),
+            ...(typeof rawReasoning === "number" && Number.isFinite(rawReasoning)
+              ? { reasoningTokens: rawReasoning }
+              : {}),
+          });
         }
         sawCompleted = true;
       } else if (type === "response.output_text.delta" && typeof msg.delta === "string") {

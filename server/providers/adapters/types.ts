@@ -1,7 +1,34 @@
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AdapterEvent, Citation, ModelRunResult, ProviderProtocol, ToolEvent } from "../../types.ts";
+import type {
+  AdapterEvent,
+  Citation,
+  ModelRunResult,
+  ProviderProtocol,
+  ToolEvent,
+  TurnUsage,
+} from "../../types.ts";
+
+export function mergeTurnUsage(a: TurnUsage | null | undefined, b: TurnUsage): TurnUsage {
+  if (!a) return { ...b };
+  const sumOpt = (x?: number, y?: number): number | undefined =>
+    x === undefined && y === undefined ? undefined : (x ?? 0) + (y ?? 0);
+  const cachedInputTokens = sumOpt(a.cachedInputTokens, b.cachedInputTokens);
+  const cacheCreationTokens = sumOpt(a.cacheCreationTokens, b.cacheCreationTokens);
+  const reasoningTokens = sumOpt(a.reasoningTokens, b.reasoningTokens);
+  const costUsd = sumOpt(a.costUsd, b.costUsd);
+  return {
+    apiCalls: a.apiCalls + b.apiCalls,
+    inputTokens: a.inputTokens + b.inputTokens,
+    outputTokens: a.outputTokens + b.outputTokens,
+    totalTokens: a.totalTokens + b.totalTokens,
+    ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
+    ...(cacheCreationTokens !== undefined ? { cacheCreationTokens } : {}),
+    ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
+    ...(costUsd !== undefined ? { costUsd } : {}),
+  };
+}
 
 export function getCliSandboxDir(): string {
   const dir = join(tmpdir(), "ai-forum-cli-sandbox");
@@ -39,6 +66,7 @@ export function createCollector(onEvent: (ev: AdapterEvent) => void) {
   const toolMap = new Map<string, ToolEvent>();
   const citations: Citation[] = [];
   const seenUrls = new Set<string>();
+  let usage: TurnUsage | null = null;
 
   function emit(ev: AdapterEvent) {
     if (ev.type === "delta") {
@@ -94,15 +122,19 @@ export function createCollector(onEvent: (ev: AdapterEvent) => void) {
     citations.push(c);
   }
 
+  function addUsage(u: TurnUsage) {
+    usage = mergeTurnUsage(usage, u);
+  }
+
   function result(): ModelRunResult {
-    return { text, toolEvents, citations };
+    return { text, toolEvents, citations, ...(usage ? { usage } : {}) };
   }
 
   function getText(): string {
     return text;
   }
 
-  return { emit, addCitation, result, getText };
+  return { emit, addCitation, addUsage, result, getText };
 }
 
 export async function readSseStream(

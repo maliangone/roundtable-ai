@@ -840,6 +840,58 @@ export function createApp(opts?: {
         isEn ? "en-US" : "zh-CN"
       )}`
     );
+    const modelTurns = turns.filter(
+      (t) => t.roundType === "opening" || t.roundType === "debate" || t.roundType === "synthesis"
+    );
+    if (modelTurns.length > 0) {
+      let apiCalls = 0;
+      let inputTokens = 0;
+      let outputTokens = 0;
+      let cachedInputTokens = 0;
+      let cacheEligibleInput = 0;
+      let turnsWithUsage = 0;
+      let costUsd = 0;
+      let hasCost = false;
+      for (const t of modelTurns) {
+        apiCalls += t.usage?.apiCalls ?? 1;
+        if (t.usage) {
+          turnsWithUsage++;
+          inputTokens += t.usage.inputTokens;
+          outputTokens += t.usage.outputTokens;
+          if (t.usage.cachedInputTokens !== undefined) {
+            cachedInputTokens += t.usage.cachedInputTokens;
+            cacheEligibleInput += t.usage.inputTokens;
+          }
+          if (typeof t.usage.costUsd === "number") {
+            hasCost = true;
+            costUsd += t.usage.costUsd;
+          }
+        }
+      }
+      const parts: string[] = [
+        isEn ? `${apiCalls} calls` : `${apiCalls} 次调用`,
+      ];
+      if (turnsWithUsage > 0) {
+        const hitStr =
+          cacheEligibleInput > 0
+            ? `${Math.min(100, (cachedInputTokens / cacheEligibleInput) * 100).toFixed(1)}%`
+            : "—";
+        parts.push(
+          isEn
+            ? `in ${inputTokens.toLocaleString()} / out ${outputTokens.toLocaleString()} tokens`
+            : `输入 ${inputTokens.toLocaleString()} / 输出 ${outputTokens.toLocaleString()} tokens`
+        );
+        parts.push(
+          isEn
+            ? `cache hit ${hitStr}`
+            : `缓存命中率 ${hitStr}`
+        );
+        if (hasCost) {
+          parts.push(`$${costUsd.toFixed(4)}`);
+        }
+      }
+      lines.push(`- **${isEn ? "Usage" : "用量统计"}**: ${parts.join(" · ")}`);
+    }
     lines.push("");
     lines.push(`## ${isEn ? "Discussion Topic" : "讨论议题"}`);
     lines.push("");

@@ -1,14 +1,19 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Activity,
   AlertTriangle,
+  ArrowDown,
   BookOpen,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Copy,
   Download,
   ExternalLink,
+  GitCommitHorizontal,
   Globe,
   Loader2,
   RotateCcw,
@@ -34,6 +39,12 @@ import { useI18n } from "../i18n.tsx";
 import { DebateTrajectory } from "./DebateTrajectory.tsx";
 import { MarkdownView } from "./MarkdownView.tsx";
 import { ModelCombobox } from "./ModelCombobox.tsx";
+import {
+  computeSessionStats,
+  formatCacheRate,
+  formatCompactNumber,
+  SessionStatsPanel,
+} from "./SessionStatsPanel.tsx";
 
 interface DebateViewProps {
   debate: Debate;
@@ -55,29 +66,31 @@ interface DebateViewProps {
   onCancel: () => Promise<void>;
 }
 
+type PhaseTab = "synthesis" | "all" | number;
+
 function StancePill({ stance }: { stance: Stance }) {
   const { tr } = useI18n();
   if (stance.status === "agree") {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
+      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">
         <CheckCircle2 className="h-3 w-3" />
-        {tr("同意共识", "Consensus")}
+        {tr("同意", "Agree")}
       </span>
     );
   }
   if (stance.status === "conditional_agree") {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-700">
+      <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-medium text-sky-700">
         <AlertTriangle className="h-3 w-3" />
-        {tr("有条件同意", "Conditional")}
+        {tr("有条件", "Cond.")}
       </span>
     );
   }
   if (stance.status === "disagree") {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+      <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-800">
         <XCircle className="h-3 w-3" />
-        {tr("存在异议", "Disagree")}
+        {tr("异议", "Dispute")}
       </span>
     );
   }
@@ -94,6 +107,7 @@ function ToolTraces({ events }: { events: ToolEvent[] }) {
   return (
     <div className="mb-3 rounded-lg border border-stone-200/80 bg-stone-50/80">
       <button
+        type="button"
         onClick={() => setOpen((o) => !o)}
         className="flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-[11px] font-medium text-stone-600 hover:text-stone-900 cursor-pointer"
       >
@@ -103,9 +117,9 @@ function ToolTraces({ events }: { events: ToolEvent[] }) {
           ) : (
             <Globe className="h-3 w-3 text-stone-500" />
           )}
-          {tr(`联网检索 ${events.length} 次`, `${events.length} web searches`)}
-          <span className="rounded bg-white px-1 py-0.5 text-[10px] text-stone-500 border border-stone-200">
-            {nativeCount > 0 ? tr("原生", "Native") : tr("本地工具", "Local")}
+          {tr(`联网 ${events.length}`, `${events.length} searches`)}
+          <span className="rounded border border-stone-200 bg-white px-1 py-0.5 text-[10px] text-stone-500">
+            {nativeCount > 0 ? tr("原生", "Native") : tr("本地", "Local")}
           </span>
         </span>
         {open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
@@ -113,12 +127,9 @@ function ToolTraces({ events }: { events: ToolEvent[] }) {
       {open && (
         <div className="space-y-1.5 border-t border-stone-200/70 px-2.5 py-2 text-[11px]">
           {events.map((ev) => (
-            <div key={ev.id} className="rounded bg-white px-2 py-1.5 border border-stone-100">
+            <div key={ev.id} className="rounded border border-stone-100 bg-white px-2 py-1.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-[10px] text-stone-500">
-                  {ev.isNative ? tr("原生 · ", "Native · ") : tr("本地 · ", "Local · ")}
-                  {ev.name}
-                </span>
+                <span className="font-mono text-[10px] text-stone-500">{ev.name}</span>
                 <span
                   className={`text-[10px] ${
                     ev.status === "running"
@@ -140,18 +151,26 @@ function ToolTraces({ events }: { events: ToolEvent[] }) {
               )}
               {ev.urls && ev.urls.length > 0 && (
                 <div className="mt-1 flex flex-wrap gap-1">
-                  {ev.urls.slice(0, 4).map((u) => (
-                    <a
-                      key={u.url}
-                      href={u.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex max-w-[200px] items-center gap-0.5 truncate rounded bg-stone-50 px-1.5 py-0.5 text-[10px] text-blue-600 hover:underline border border-stone-200/70"
-                    >
-                      <ExternalLink className="h-2.5 w-2.5 shrink-0" />
-                      <span className="truncate">{u.title || new URL(u.url).hostname}</span>
-                    </a>
-                  ))}
+                  {ev.urls.slice(0, 4).map((u) => {
+                    let host = u.url;
+                    try {
+                      host = new URL(u.url).hostname;
+                    } catch {
+                      // keep raw url
+                    }
+                    return (
+                      <a
+                        key={u.url}
+                        href={u.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex max-w-[200px] items-center gap-0.5 truncate rounded border border-stone-200/70 bg-stone-50 px-1.5 py-0.5 text-[10px] text-blue-600 hover:underline"
+                      >
+                        <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+                        <span className="truncate">{u.title || host}</span>
+                      </a>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -168,6 +187,8 @@ function TurnCard({
   anonymousMode,
   turnNotices,
   highlighted,
+  collapsed,
+  onToggleCollapse,
   canRetry,
   onRetry,
 }: {
@@ -176,11 +197,17 @@ function TurnCard({
   anonymousMode: boolean;
   turnNotices: string[];
   highlighted: boolean;
+  collapsed: boolean;
+  onToggleCollapse: () => void;
   canRetry: boolean;
   onRetry: () => void;
 }) {
   const { tr } = useI18n();
   const accent = participant?.color || "#57534e";
+  const cacheRate =
+    turn.usage && turn.usage.cachedInputTokens !== undefined && turn.usage.inputTokens > 0
+      ? turn.usage.cachedInputTokens / turn.usage.inputTokens
+      : null;
 
   return (
     <div
@@ -190,100 +217,147 @@ function TurnCard({
       }`}
       style={{ borderTopWidth: "3px", borderTopColor: accent }}
     >
-      <div className="flex items-start justify-between gap-2 border-b border-stone-100 px-4 py-2.5">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="truncate text-sm font-semibold text-stone-900">{turn.displayName}</span>
-            {anonymousMode && turn.anonymousLabel && (
-              <span className="shrink-0 rounded bg-stone-100 px-1.5 py-0.5 text-[10px] font-medium text-stone-500">
-                {turn.anonymousLabel}
+      <div className="flex items-center justify-between gap-2 border-b border-stone-100 px-3.5 py-2">
+        <button
+          type="button"
+          onClick={onToggleCollapse}
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer"
+          title={collapsed ? tr("展开", "Expand") : tr("折叠", "Collapse")}
+        >
+          {collapsed ? (
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-stone-400" />
+          ) : (
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-stone-400" />
+          )}
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="truncate text-sm font-semibold text-stone-900">
+                {turn.displayName}
               </span>
-            )}
-            {participant?.reasoningEffort && (
-              <span className="shrink-0 rounded bg-violet-50 px-1.5 py-0.5 text-[10px] font-medium text-violet-700">
-                {tr("推理: ", "Effort: ")}
-                {participant.reasoningEffort}
-              </span>
-            )}
-            {participant?.roleHint && (
-              <span className="shrink-0 rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700">
-                {participant.roleHint}
-              </span>
+              {anonymousMode && turn.anonymousLabel && (
+                <span className="shrink-0 rounded bg-stone-100 px-1.5 py-0.5 text-[10px] font-medium text-stone-500">
+                  {turn.anonymousLabel}
+                </span>
+              )}
+              {participant?.reasoningEffort && (
+                <span className="shrink-0 rounded bg-violet-50 px-1.5 py-0.5 text-[10px] font-medium text-violet-700">
+                  {participant.reasoningEffort}
+                </span>
+              )}
+              {participant?.roleHint && (
+                <span className="shrink-0 rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700">
+                  {participant.roleHint}
+                </span>
+              )}
+            </div>
+            {turn.model && !collapsed && (
+              <div className="truncate font-mono text-[10px] text-stone-400">{turn.model}</div>
             )}
           </div>
-          {turn.model && (
-            <div className="truncate font-mono text-[11px] text-stone-400">{turn.model}</div>
-          )}
-        </div>
+        </button>
+
         <div className="flex shrink-0 items-center gap-1.5">
           {turn.status === "streaming" && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-[11px] text-blue-700">
+            <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-[10px] text-blue-700">
               <Loader2 className="h-3 w-3 animate-spin" />
-              {tr("思考中", "Thinking")}
+              {tr("思考中", "Live")}
             </span>
           )}
           {turn.status === "done" && turn.stance && <StancePill stance={turn.stance} />}
           {turn.status === "done" && turn.durationMs > 0 && (
-            <span className="text-[10px] text-stone-400">{(turn.durationMs / 1000).toFixed(1)}s</span>
+            <span className="text-[10px] text-stone-400 tabular-nums">
+              {(turn.durationMs / 1000).toFixed(1)}s
+            </span>
           )}
         </div>
       </div>
 
-      <div className="flex-1 px-4 py-3.5">
-        {turnNotices.map((n, i) => (
-          <div
-            key={i}
-            className="mb-2 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] text-amber-800"
-          >
-            {n}
-          </div>
-        ))}
-        <ToolTraces events={turn.toolEvents} />
-        {turn.status === "error" ? (
-          <div className="space-y-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs text-rose-700">
-            <div>
-              {tr("调用失败：", "Error: ")}
-              {turn.errorMessage || tr("未知错误", "Unknown error")}
-            </div>
-            {canRetry && (
-              <button
-                onClick={onRetry}
-                className="inline-flex items-center gap-1 rounded-md border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-100 cursor-pointer"
+      {collapsed ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 text-[11px] text-stone-500">
+          <span className="min-w-0 flex-1 truncate">
+            {turn.status === "error"
+              ? `${tr("失败：", "Error: ")}${turn.errorMessage || tr("未知错误", "Unknown")}`
+              : turn.stance?.summary || turn.content.slice(0, 90) || tr("（已折叠）", "(Collapsed)")}
+          </span>
+          {turn.usage && (
+            <span className="shrink-0 font-mono text-[10px] text-stone-400 tabular-nums">
+              {formatCompactNumber(turn.usage.inputTokens)}/{formatCompactNumber(turn.usage.outputTokens)}
+              {cacheRate !== null ? ` · ${formatCacheRate(cacheRate)}` : ""}
+            </span>
+          )}
+        </div>
+      ) : (
+        <>
+          <div className="flex-1 px-4 py-3.5">
+            {turnNotices.map((n, i) => (
+              <div
+                key={i}
+                className="mb-2 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] text-amber-800"
               >
-                <RotateCcw className="h-3 w-3" />
-                {tr("重试此模型", "Retry Turn")}
-              </button>
+                {n}
+              </div>
+            ))}
+            <ToolTraces events={turn.toolEvents} />
+            {turn.status === "error" ? (
+              <div className="space-y-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs text-rose-700">
+                <div>
+                  {tr("调用失败：", "Error: ")}
+                  {turn.errorMessage || tr("未知错误", "Unknown error")}
+                </div>
+                {canRetry && (
+                  <button
+                    type="button"
+                    onClick={onRetry}
+                    className="inline-flex items-center gap-1 rounded-md border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-100 cursor-pointer"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    {tr("重试", "Retry")}
+                  </button>
+                )}
+              </div>
+            ) : turn.content ? (
+              <MarkdownView content={turn.content} />
+            ) : turn.status === "streaming" ? (
+              <div className="flex items-center gap-2 py-4 text-xs text-stone-400">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                {tr("生成中…", "Generating…")}
+              </div>
+            ) : (
+              <div className="py-3 text-xs italic text-stone-400">
+                {tr("（仅含立场声明）", "(Stance block only)")}
+              </div>
             )}
           </div>
-        ) : turn.content ? (
-          <MarkdownView content={turn.content} />
-        ) : turn.status === "streaming" ? (
-          <div className="flex items-center gap-2 py-4 text-xs text-stone-400">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            {tr("正在生成回答…", "Generating response…")}
-          </div>
-        ) : (
-          <div className="py-3 text-xs italic text-stone-400">
-            {tr("（该回合仅包含立场声明，无正文输出）", "(This turn contained only a stance block.)")}
-          </div>
-        )}
-      </div>
 
-      {turn.stance && turn.stance.status !== "unknown" && (
-        <div className="border-t border-stone-100 bg-stone-50/70 px-4 py-2.5 text-xs">
-          {turn.stance.summary && (
-            <div className="text-stone-700">
-              <span className="font-medium text-stone-900">{tr("立场小结：", "Summary: ")}</span>
-              {turn.stance.summary}
+          {turn.stance && turn.stance.status !== "unknown" && (
+            <div className="border-t border-stone-100 bg-stone-50/70 px-4 py-2 text-xs">
+              {turn.stance.summary && (
+                <div className="text-stone-700">
+                  <span className="font-medium text-stone-900">{tr("小结：", "Summary: ")}</span>
+                  {turn.stance.summary}
+                </div>
+              )}
+              {turn.stance.disagreements.length > 0 && (
+                <div className="mt-1 text-amber-800">
+                  <span className="font-medium">{tr("分歧：", "Disputes: ")}</span>
+                  {turn.stance.disagreements.join(tr("；", "; "))}
+                </div>
+              )}
             </div>
           )}
-          {turn.stance.disagreements.length > 0 && (
-            <div className="mt-1 text-amber-800">
-              <span className="font-medium">{tr("未决分歧：", "Disagreements: ")}</span>
-              {turn.stance.disagreements.join(tr("；", "; "))}
+
+          {turn.status === "done" && turn.usage && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 bg-stone-50/40 px-4 py-1.5 text-[10px] text-stone-400 tabular-nums">
+              <span>
+                {formatCompactNumber(turn.usage.inputTokens)} {tr("输入", "in")} ·{" "}
+                {formatCompactNumber(turn.usage.outputTokens)} {tr("输出", "out")}
+                {cacheRate !== null && ` · ${tr("缓存", "cache")} ${formatCacheRate(cacheRate)}`}
+                {turn.usage.costUsd !== undefined && ` · $${turn.usage.costUsd.toFixed(4)}`}
+              </span>
+              {turn.durationMs > 0 && <span>{(turn.durationMs / 1000).toFixed(1)}s</span>}
             </div>
           )}
-        </div>
+        </>
       )}
     </div>
   );
@@ -295,7 +369,7 @@ function SourcesFooter({ sources }: { sources: Citation[] }) {
   return (
     <div className="mt-4 border-t border-stone-200/80 pt-3">
       <div className="mb-1.5 text-[11px] font-medium text-stone-500">
-        {tr(`参考来源汇总 (${sources.length})`, `Reference Sources (${sources.length})`)}
+        {tr(`来源 (${sources.length})`, `Sources (${sources.length})`)}
       </div>
       <div className="flex flex-wrap gap-1.5">
         {sources.map((s) => {
@@ -347,6 +421,23 @@ export function DebateView({
   const [highlightedTurnId, setHighlightedTurnId] = useState<string | null>(null);
   const [selectedSynthIdx, setSelectedSynthIdx] = useState<number>(-1);
 
+  // Navigation & progressive disclosure states
+  const [activeTab, setActiveTab] = useState<PhaseTab>("all");
+  const [userPinnedTab, setUserPinnedTab] = useState(false);
+  const [showTrajectory, setShowTrajectory] = useState(false);
+  const [showStats, setShowStats] = useState(false);
+  const [topicExpanded, setTopicExpanded] = useState(false);
+  const [synthPopoverOpen, setSynthPopoverOpen] = useState(false);
+  const [collapsedRounds, setCollapsedRounds] = useState<Record<number, boolean>>({});
+  const [collapsedCards, setCollapsedCards] = useState<Record<string, boolean>>({});
+  const [synthesisCollapsed, setSynthesisCollapsed] = useState(false);
+
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const synthPopoverRef = useRef<HTMLDivElement | null>(null);
+  const initializedDebateIdRef = useRef<string | null>(null);
+  const lastSynthTurnIdRef = useRef<string | null>(null);
+  const lastMaxRoundRef = useRef<number>(0);
+
   const synthOptions = useMemo(() => {
     const out: Array<{ key: string; providerId: string; model: string; label: string }> = [];
     const seen = new Set<string>();
@@ -377,6 +468,25 @@ export function DebateView({
     setSelectedSynthIdx(-1);
   }, [debate.id, currentSynthKey, debate.synthesizer?.reasoningEffort]);
 
+  // Close synthesizer popover on outside click / Escape
+  useEffect(() => {
+    if (!synthPopoverOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (synthPopoverRef.current && !synthPopoverRef.current.contains(e.target as Node)) {
+        setSynthPopoverOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSynthPopoverOpen(false);
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [synthPopoverOpen]);
+
   const participantMap = useMemo(
     () => new Map(debate.participants.map((p) => [p.id, p])),
     [debate.participants]
@@ -396,6 +506,9 @@ export function DebateView({
         ]
       : null;
 
+  const latestSynthesisTurn =
+    synthesisTurns.length > 0 ? synthesisTurns[synthesisTurns.length - 1] : null;
+
   const rounds = useMemo(() => {
     const map = new Map<number, Turn[]>();
     for (const t of turns) {
@@ -407,7 +520,9 @@ export function DebateView({
     return Array.from(map.entries()).sort((a, b) => a[0] - b[0]);
   }, [turns]);
 
-  // NEVER display an older report under a newer failed synthesis turn's model name (#7)
+  const stats = useMemo(() => computeSessionStats(debate, turns), [debate, turns]);
+
+  // NEVER display an older report under a newer failed synthesis turn's model name
   const activeSynthFailed = activeSynthesisTurn?.status === "error";
   const synthMarkdown = activeSynthFailed
     ? ""
@@ -419,13 +534,102 @@ export function DebateView({
       : !activeSynthesisTurn
         ? debate.synthesisSources ?? []
         : [];
+  const hasSynthesis = Boolean(synthMarkdown || activeSynthesisTurn);
 
-  function handleJumpToTurn(turnId: string) {
-    const el = document.getElementById(`turn-${turnId}`);
-    if (!el) return;
-    el.scrollIntoView({ behavior: "smooth", block: "center" });
-    setHighlightedTurnId(turnId);
-    setTimeout(() => setHighlightedTurnId((cur) => (cur === turnId ? null : cur)), 1800);
+  // Smart auto-focus: land on Conclusion when ready, follow live round / streaming synthesis
+  useEffect(() => {
+    const isNewDebate = initializedDebateIdRef.current !== debate.id;
+    const isDebateRoundStreaming = turns.some(
+      (t) => (t.roundType === "opening" || t.roundType === "debate") && t.status === "streaming"
+    );
+    const latestRoundNum = rounds.length > 0 ? rounds[rounds.length - 1][0] : 1;
+
+    if (isNewDebate) {
+      initializedDebateIdRef.current = debate.id;
+      setUserPinnedTab(false);
+      setCollapsedRounds({});
+      setCollapsedCards({});
+      setSynthesisCollapsed(false);
+      setShowTrajectory(false);
+      setShowStats(false);
+      setTopicExpanded(false);
+      lastSynthTurnIdRef.current = latestSynthesisTurn?.id ?? null;
+      lastMaxRoundRef.current = latestRoundNum;
+
+      if (hasSynthesis && !isDebateRoundStreaming) {
+        setActiveTab("synthesis");
+      } else {
+        setActiveTab(latestRoundNum);
+      }
+      return;
+    }
+
+    // Wait until snapshot turns arrive for a debate where synthesis exists
+    if (
+      !userPinnedTab &&
+      latestSynthesisTurn &&
+      latestSynthesisTurn.id !== lastSynthTurnIdRef.current
+    ) {
+      lastSynthTurnIdRef.current = latestSynthesisTurn.id;
+      setActiveTab("synthesis");
+      setSynthesisCollapsed(false);
+      scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+
+    if (!userPinnedTab && running && !isDebateRoundStreaming && latestSynthesisTurn?.status === "streaming") {
+      setActiveTab("synthesis");
+      return;
+    }
+
+    if (latestRoundNum > lastMaxRoundRef.current) {
+      lastMaxRoundRef.current = latestRoundNum;
+      if (!userPinnedTab && running) {
+        setActiveTab(latestRoundNum);
+        scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    }
+  }, [debate.id, hasSynthesis, latestSynthesisTurn?.id, latestSynthesisTurn?.status, rounds, running, turns, userPinnedTab]);
+
+  function selectTab(tab: PhaseTab) {
+    setUserPinnedTab(true);
+    setActiveTab(tab);
+    scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function handleJumpToTurn(turnId: string, roundNumber: number) {
+    setCollapsedCards((prev) => ({ ...prev, [turnId]: false }));
+    setCollapsedRounds((prev) => ({ ...prev, [roundNumber]: false }));
+    if (activeTab !== "all" && activeTab !== roundNumber) {
+      setUserPinnedTab(true);
+      setActiveTab(roundNumber);
+    }
+    setTimeout(() => {
+      const el = document.getElementById(`turn-${turnId}`);
+      if (!el) return;
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      setHighlightedTurnId(turnId);
+      setTimeout(() => setHighlightedTurnId((cur) => (cur === turnId ? null : cur)), 1800);
+    }, 60);
+  }
+
+  function handleJumpToSynthesis() {
+    setSynthesisCollapsed(false);
+    if (activeTab === "all") {
+      const el = document.getElementById("synthesis-section");
+      el?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    setUserPinnedTab(true);
+    setActiveTab("synthesis");
+    scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function setAllSectionsCollapsed(collapsed: boolean) {
+    const nextRounds: Record<number, boolean> = {};
+    for (const [rNum] of rounds) nextRounds[rNum] = collapsed;
+    setCollapsedRounds(nextRounds);
+    setSynthesisCollapsed(collapsed);
   }
 
   const effectiveSynthKey = synthOptions.some((o) => o.key === chosenSynthKey)
@@ -442,7 +646,9 @@ export function DebateView({
   async function triggerSynthesize() {
     const picked = synthOptions.find((o) => o.key === effectiveSynthKey);
     if (!picked) return;
+    setSynthPopoverOpen(false);
     setSelectedSynthIdx(-1);
+    setUserPinnedTab(false);
     await onSynthesize({
       providerId: picked.providerId,
       model: picked.model,
@@ -462,7 +668,10 @@ export function DebateView({
     setSending(true);
     try {
       const ok = await onInterject(interjectText.trim());
-      if (ok) setInterjectText("");
+      if (ok) {
+        setInterjectText("");
+        setUserPinnedTab(false);
+      }
     } finally {
       setSending(false);
     }
@@ -475,353 +684,652 @@ export function DebateView({
         ? "grid-cols-1 lg:grid-cols-3"
         : "grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3";
 
-  return (
-    <div className="flex h-full flex-col">
-      {/* Header */}
-      <header className="relative z-20 flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[#e8e5de] bg-white/85 px-6 py-3.5 backdrop-blur-md">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <h2 className="truncate text-base font-semibold text-stone-900">{debate.title}</h2>
-            {debate.status === "consensus" && (
-              <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-medium text-emerald-800">
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                {tr("已达成共识", "Consensus Reached")}
-              </span>
+  const showTopicToggle = debate.topic.length > 90 || Boolean(debate.context);
+
+  const statsPillLabel = useMemo(() => {
+    const base = tr(
+      `${stats.apiCalls} 次 · ${stats.roundsRun} 轮`,
+      `${stats.apiCalls} calls · ${stats.roundsRun}R`
+    );
+    if (stats.turnsWithUsage === 0) return base;
+    const tokPart = `${formatCompactNumber(stats.totalTokens)} tok`;
+    const cachePart =
+      stats.cacheHitRate !== null
+        ? ` · ${tr("缓存", "cache")} ${formatCacheRate(stats.cacheHitRate)}`
+        : "";
+    return `${base} · ${tokPart}${cachePart}`;
+  }, [stats, tr]);
+
+  const renderSynthesisCard = (collapsible = false) => {
+    if (!hasSynthesis) {
+      return (
+        <div className="rounded-2xl border border-dashed border-stone-200 bg-white px-6 py-10 text-center">
+          <Sparkles className="mx-auto h-6 w-6 text-stone-300" />
+          <div className="mt-2 text-sm font-medium text-stone-700">
+            {tr("尚未生成最终总结", "No conclusion yet")}
+          </div>
+          <p className="mt-1 text-xs text-stone-400">
+            {tr(
+              "辩论完成后会自动汇总，也可点击右上角「总结」提前生成。",
+              "Synthesis runs automatically after debate, or click Summarize above."
             )}
-            {debate.status === "deadlock" && (
-              <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800">
-                <AlertTriangle className="h-3.5 w-3.5" />
-                {tr("仍有分歧（已汇总）", "Open Disagreements")}
-              </span>
-            )}
-            {running && (
-              <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-medium text-blue-800">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                {tr(
-                  `第 ${Math.max(debate.currentRound, 1)} / ${debate.maxRounds} 轮进行中`,
-                  `Round ${Math.max(debate.currentRound, 1)} / ${debate.maxRounds}`
+          </p>
+          {synthOptions.length > 0 && (
+            <button
+              type="button"
+              onClick={() => void triggerSynthesize()}
+              className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-stone-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-stone-800 cursor-pointer"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              {running ? tr("立即总结", "Summarize Now") : tr("立即生成总结", "Generate Summary")}
+            </button>
+          )}
+        </div>
+      );
+    }
+
+    return (
+      <section
+        id="synthesis-section"
+        className={`rounded-2xl border p-5 shadow-[0_2px_12px_rgba(28,25,23,0.04)] ${
+          activeSynthFailed
+            ? "border-rose-200 bg-rose-50/40"
+            : "border-emerald-200/90 bg-gradient-to-b from-emerald-50/50 via-white to-white"
+        }`}
+      >
+        <div className={`flex flex-wrap items-center justify-between gap-2 ${synthesisCollapsed && collapsible ? "" : "mb-3.5"}`}>
+          <div className="flex items-center gap-2.5">
+            {collapsible && (
+              <button
+                type="button"
+                onClick={() => setSynthesisCollapsed((v) => !v)}
+                className="rounded p-0.5 text-stone-500 hover:bg-stone-100 cursor-pointer"
+              >
+                {synthesisCollapsed ? (
+                  <ChevronRight className="h-4 w-4" />
+                ) : (
+                  <ChevronDown className="h-4 w-4" />
                 )}
-              </span>
+              </button>
+            )}
+            <div
+              className={`flex h-7 w-7 items-center justify-center rounded-lg text-white shadow-xs ${
+                activeSynthFailed ? "bg-rose-600" : "bg-emerald-600"
+              }`}
+            >
+              {activeSynthFailed ? <XCircle className="h-4 w-4" /> : <Sparkles className="h-4 w-4" />}
+            </div>
+            <div>
+              <h3 className="text-sm font-semibold text-stone-900">
+                {activeSynthFailed
+                  ? tr("总结生成失败", "Synthesis Failed")
+                  : debate.status === "consensus"
+                    ? tr("最终共识方案", "Final Consensus")
+                    : tr("最终综合结论", "Synthesis Conclusion")}
+              </h3>
+              {activeSynthesisTurn?.model && (
+                <div className="text-[11px] text-stone-500">
+                  {activeSynthesisTurn.displayName.replace(/\s*·\s*(综合官|Synthesizer)$/, "")} ·{" "}
+                  <span className="font-mono">{activeSynthesisTurn.model}</span>
+                  {activeSynthesisTurn.usage && (
+                    <span className="ml-2 font-mono text-[10px] text-stone-400 tabular-nums">
+                      {formatCompactNumber(activeSynthesisTurn.usage.inputTokens)}/
+                      {formatCompactNumber(activeSynthesisTurn.usage.outputTokens)} tok
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+            {activeSynthesisTurn?.status === "streaming" && (
+              <Loader2 className="h-4 w-4 animate-spin text-emerald-600" />
             )}
           </div>
-          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-stone-500">
-            {debate.participants.map((p) => (
-              <span key={p.id} className="inline-flex items-center gap-1">
-                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: p.color }} />
-                {p.displayName} ({p.model}
-                {p.reasoningEffort ? ` · ${p.reasoningEffort}` : ""})
-              </span>
-            ))}
-            <span>·</span>
-            <span>{debate.anonymousMode ? tr("匿名互评", "Anonymous") : tr("实名辩论", "Named")}</span>
+          <div className="flex flex-wrap items-center gap-2">
+            {synthesisTurns.length > 1 && (
+              <div className="flex flex-wrap items-center gap-1 rounded-lg bg-stone-100/80 p-0.5">
+                {synthesisTurns.map((st, idx) => {
+                  const isActive = st.id === activeSynthesisTurn?.id;
+                  return (
+                    <button
+                      key={st.id}
+                      type="button"
+                      onClick={() => setSelectedSynthIdx(idx)}
+                      className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition cursor-pointer ${
+                        isActive
+                          ? st.status === "error"
+                            ? "bg-rose-600 text-white shadow-xs"
+                            : "bg-white text-emerald-800 shadow-xs"
+                          : "text-stone-500 hover:text-stone-800"
+                      }`}
+                    >
+                      v{idx + 1} · {st.model || st.displayName}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {activeSynthFailed && (
+              <button
+                type="button"
+                onClick={() => void triggerSynthesize()}
+                className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-rose-700 cursor-pointer"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                {tr("重试", "Retry")}
+              </button>
+            )}
+            {synthMarkdown && (
+              <button
+                type="button"
+                onClick={handleCopy}
+                className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-xs font-medium text-stone-700 hover:bg-stone-50 cursor-pointer"
+              >
+                {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                {copied ? tr("已复制", "Copied") : tr("复制", "Copy")}
+              </button>
+            )}
           </div>
         </div>
 
-        <div className="flex flex-wrap shrink-0 items-center gap-2">
+        {!(synthesisCollapsed && collapsible) && (
+          <>
+            {activeSynthFailed ? (
+              <div className="space-y-2 rounded-xl border border-rose-200 bg-white px-4 py-3 text-xs text-rose-700">
+                <div>
+                  {tr("错误：", "Error: ")}
+                  {activeSynthesisTurn?.errorMessage || tr("总结模型调用失败", "Synthesis failed")}
+                </div>
+                {activeSynthesisTurn?.content && (
+                  <div className="border-t border-rose-100 pt-2 text-stone-600">
+                    <MarkdownView content={activeSynthesisTurn.content} />
+                  </div>
+                )}
+              </div>
+            ) : synthMarkdown ? (
+              <MarkdownView content={synthMarkdown} />
+            ) : (
+              <div className="text-xs text-stone-500">
+                {tr("正在汇总各方观点…", "Synthesizing arguments…")}
+              </div>
+            )}
+            <SourcesFooter sources={synthSources} />
+          </>
+        )}
+      </section>
+    );
+  };
+
+  const renderRoundSection = (roundNum: number, roundTurns: Turn[], accordion: boolean) => {
+    const humanTurns = roundTurns.filter((t) => t.roundType === "human");
+    const modelTurns = roundTurns.filter((t) => t.roundType !== "human");
+    const isRoundCollapsed = accordion && Boolean(collapsedRounds[roundNum]);
+    const doneCount = modelTurns.filter((t) => t.status === "done").length;
+    const failCount = modelTurns.filter((t) => t.status === "error").length;
+    const searchTotal = modelTurns.reduce((s, t) => s + t.toolEvents.length, 0);
+
+    return (
+      <section key={roundNum} className="space-y-3">
+        {humanTurns.map((h) => (
+          <div
+            key={h.id}
+            className="flex items-start gap-2.5 rounded-xl border border-indigo-200 bg-indigo-50/70 px-4 py-2.5 text-sm text-indigo-950"
+          >
+            <div className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-white">
+              <User className="h-3 w-3" />
+            </div>
+            <div>
+              <div className="text-[11px] font-semibold text-indigo-700">
+                {tr("主持人插话", "Moderator")}
+              </div>
+              <p className="mt-0.5 whitespace-pre-wrap text-xs">{h.content}</p>
+            </div>
+          </div>
+        ))}
+
+        {modelTurns.length > 0 && (
+          <>
+            {accordion ? (
+              <button
+                type="button"
+                onClick={() =>
+                  setCollapsedRounds((prev) => ({ ...prev, [roundNum]: !prev[roundNum] }))
+                }
+                className="flex w-full items-center gap-2.5 rounded-lg border border-stone-200 bg-white px-3.5 py-2 text-left transition hover:bg-stone-50 cursor-pointer"
+              >
+                {isRoundCollapsed ? (
+                  <ChevronRight className="h-4 w-4 shrink-0 text-stone-400" />
+                ) : (
+                  <ChevronDown className="h-4 w-4 shrink-0 text-stone-400" />
+                )}
+                <span className="text-xs font-semibold text-stone-800">
+                  {roundNum === 1
+                    ? tr("第 1 轮 · 盲答", "Round 1 · Blind")
+                    : tr(`第 ${roundNum} 轮 · 质询`, `Round ${roundNum} · Critique`)}
+                </span>
+                <span className="text-[11px] text-stone-400 tabular-nums">
+                  {doneCount}/{modelTurns.length} {tr("完成", "done")}
+                  {failCount > 0 ? ` · ${failCount} ${tr("失败", "fail")}` : ""}
+                  {searchTotal > 0 ? ` · ${searchTotal} ${tr("次联网", "search")}` : ""}
+                </span>
+              </button>
+            ) : null}
+
+            {!isRoundCollapsed && (
+              <div className={`grid gap-4 ${gridCols}`}>
+                {modelTurns.map((t) => (
+                  <TurnCard
+                    key={t.id}
+                    turn={t}
+                    participant={t.participantId ? participantMap.get(t.participantId) : undefined}
+                    anonymousMode={debate.anonymousMode}
+                    turnNotices={notices[t.id] ?? []}
+                    highlighted={highlightedTurnId === t.id}
+                    collapsed={Boolean(collapsedCards[t.id])}
+                    onToggleCollapse={() =>
+                      setCollapsedCards((prev) => ({ ...prev, [t.id]: !prev[t.id] }))
+                    }
+                    canRetry={!running && (t.roundType === "opening" || t.roundType === "debate")}
+                    onRetry={() => void onRetryTurn(t.id)}
+                  />
+                ))}
+              </div>
+            )}
+          </>
+        )}
+      </section>
+    );
+  };
+
+  return (
+    <div className="flex h-full flex-col">
+      {/* Compact single-row Header */}
+      <header className="relative z-20 flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[#e8e5de] bg-white/85 px-5 py-2.5 backdrop-blur-md">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <h2 className="truncate text-sm font-semibold text-stone-900">{debate.title}</h2>
+            {debate.status === "consensus" && (
+              <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-medium text-emerald-800">
+                <CheckCircle2 className="h-3 w-3" />
+                {tr("共识", "Consensus")}
+              </span>
+            )}
+            {debate.status === "deadlock" && (
+              <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-800">
+                <AlertTriangle className="h-3 w-3" />
+                {tr("有分歧", "Dispute")}
+              </span>
+            )}
+            {debate.status === "error" && (
+              <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-medium text-rose-700">
+                <XCircle className="h-3 w-3" />
+                {tr("出错", "Error")}
+              </span>
+            )}
+            {running && (
+              <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-medium text-blue-800">
+                <Loader2 className="h-3 w-3 animate-spin" />
+                R{Math.max(debate.currentRound, 1)}/{debate.maxRounds}
+              </span>
+            )}
+          </div>
+          <div className="mt-0.5 flex items-center gap-2 overflow-hidden text-[11px] text-stone-500">
+            {debate.participants.map((p) => (
+              <span
+                key={p.id}
+                className="inline-flex shrink-0 items-center gap-1"
+                title={`${p.displayName} (${p.model}${p.reasoningEffort ? ` · ${p.reasoningEffort}` : ""})`}
+              >
+                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: p.color }} />
+                <span className="max-w-[120px] truncate">{p.displayName}</span>
+              </span>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
           {project && (
             <button
+              type="button"
               onClick={() => onOpenProjectKb(project.id)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-1.5 text-xs font-medium text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5 text-xs font-medium text-emerald-800 hover:bg-emerald-100 cursor-pointer"
             >
               <BookOpen className="h-3.5 w-3.5" />
-              {project.name} · {tr("知识库", "KB")}
+              {tr("知识库", "KB")}
             </button>
           )}
+
           {synthOptions.length > 0 && (
-            <div className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-stone-50 p-0.5">
-              <ModelCombobox
-                value={effectiveSynthKey}
-                allowCustom={false}
-                compact
-                options={synthOptions.map((o) => {
-                  const prov = providers.find((x) => x.id === o.providerId);
-                  return {
-                    value: o.key,
-                    label: `${tr("总结：", "Synth: ")}${o.label}`,
-                    isDefault: Boolean(prov && prov.defaultModel === o.model),
-                  };
-                })}
-                onChange={(nextKey) => {
-                  setChosenSynthKey(nextKey);
-                  const opt = synthOptions.find((o) => o.key === nextKey);
-                  const prov = opt ? providers.find((x) => x.id === opt.providerId) : undefined;
-                  const { levels } = opt
-                    ? getReasoningOptionsFor(prov, opt.model)
-                    : { levels: [] as ReasoningEffort[] };
-                  if (chosenSynthEffort && !levels.includes(chosenSynthEffort)) {
-                    setChosenSynthEffort("");
-                  }
-                }}
-                title={tr(
-                  "指定最终总结模型（可选任意模型，不限于参会者）",
-                  "Pick synthesizer model (any enabled model)"
-                )}
-                className="w-[215px]"
-              />
-              {effectiveSynthReasoning.levels.length > 0 && (
-                <select
-                  value={chosenSynthEffort}
-                  onChange={(e) => setChosenSynthEffort(e.target.value as ReasoningEffort | "")}
-                  title={tr("总结模型 Reasoning 推理强度", "Synthesizer reasoning effort")}
-                  className="rounded-md border border-stone-200/70 bg-white px-1.5 py-0.5 text-[10px] font-medium text-stone-600 focus:outline-none"
-                >
-                  <option value="">
-                    {effectiveSynthReasoning.defaultLevel
-                      ? tr(
-                          `推理: 默认(${effectiveSynthReasoning.defaultLevel})`,
-                          `Effort: Default(${effectiveSynthReasoning.defaultLevel})`
-                        )
-                      : tr("推理: 默认", "Effort: Default")}
-                  </option>
-                  {effectiveSynthReasoning.levels.map((lvl) => (
-                    <option key={lvl} value={lvl}>
-                      {formatReasoningLabel(lvl, locale)}
-                    </option>
-                  ))}
-                </select>
-              )}
+            <div ref={synthPopoverRef} className="relative">
               <button
-                onClick={() => void triggerSynthesize()}
-                className="inline-flex items-center gap-1 rounded-md bg-stone-900 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-stone-800 cursor-pointer"
+                type="button"
+                onClick={() => setSynthPopoverOpen((v) => !v)}
+                className="inline-flex items-center gap-1 rounded-lg bg-stone-900 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-stone-800 cursor-pointer"
               >
-                <Sparkles className="h-3 w-3" />
-                {running ? tr("立即总结", "Synthesize Now") : tr("用此模型总结", "Synthesize")}
+                <Sparkles className="h-3.5 w-3.5" />
+                {tr("总结", "Summarize")}
+                <ChevronDown className="h-3 w-3 opacity-80" />
               </button>
+
+              {synthPopoverOpen && (
+                <div className="absolute right-0 top-full z-30 mt-1.5 w-[280px] space-y-2.5 rounded-xl border border-stone-200 bg-white p-3 shadow-xl animate-fade-in">
+                  <div className="text-[11px] font-medium text-stone-600">
+                    {tr("选择总结模型", "Choose synthesizer")}
+                  </div>
+                  <ModelCombobox
+                    value={effectiveSynthKey}
+                    allowCustom={false}
+                    options={synthOptions.map((o) => {
+                      const prov = providers.find((x) => x.id === o.providerId);
+                      return {
+                        value: o.key,
+                        label: o.label,
+                        isDefault: Boolean(prov && prov.defaultModel === o.model),
+                      };
+                    })}
+                    onChange={(nextKey) => {
+                      setChosenSynthKey(nextKey);
+                      const opt = synthOptions.find((o) => o.key === nextKey);
+                      const prov = opt ? providers.find((x) => x.id === opt.providerId) : undefined;
+                      const { levels } = opt
+                        ? getReasoningOptionsFor(prov, opt.model)
+                        : { levels: [] as ReasoningEffort[] };
+                      if (chosenSynthEffort && !levels.includes(chosenSynthEffort)) {
+                        setChosenSynthEffort("");
+                      }
+                    }}
+                    placeholder={tr("搜索模型…", "Search model…")}
+                  />
+                  {effectiveSynthReasoning.levels.length > 0 && (
+                    <select
+                      value={chosenSynthEffort}
+                      onChange={(e) => setChosenSynthEffort(e.target.value as ReasoningEffort | "")}
+                      className="w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs text-stone-700 focus:border-stone-400 focus:outline-none"
+                    >
+                      <option value="">
+                        {effectiveSynthReasoning.defaultLevel
+                          ? tr(
+                              `默认 (${effectiveSynthReasoning.defaultLevel})`,
+                              `Default (${effectiveSynthReasoning.defaultLevel})`
+                            )
+                          : tr("默认", "Default")}
+                      </option>
+                      {effectiveSynthReasoning.levels.map((lvl) => (
+                        <option key={lvl} value={lvl}>
+                          {formatReasoningLabel(lvl, locale)}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void triggerSynthesize()}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-stone-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-stone-800 cursor-pointer"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    {running
+                      ? tr("立即总结", "Summarize Now")
+                      : hasSynthesis
+                        ? tr("重新总结", "Re-summarize")
+                        : tr("开始总结", "Summarize")}
+                  </button>
+                </div>
+              )}
             </div>
           )}
+
           {running && (
             <button
+              type="button"
               onClick={onCancel}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-100 cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-100 cursor-pointer"
             >
               <Square className="h-3 w-3 fill-current" />
               {tr("停止", "Stop")}
             </button>
           )}
           <button
+            type="button"
             onClick={() => onCloneDebate(debate)}
-            title={tr("基于此议题和模型配置再开一局", "Clone topic and models into a new debate")}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-50 cursor-pointer"
+            title={tr("复用此议题再开一局", "Clone into a new debate")}
+            className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-50 cursor-pointer"
           >
             <RotateCcw className="h-3.5 w-3.5" />
-            {tr("复用再开", "Clone")}
+            <span className="hidden sm:inline">{tr("复用", "Clone")}</span>
           </button>
           <a
             href={`/api/debates/${encodeURIComponent(debate.id)}/export`}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-50"
+            title={tr("导出 Markdown", "Export Markdown")}
+            className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-50"
           >
             <Download className="h-3.5 w-3.5" />
-            {tr("导出", "Export")}
+            <span className="hidden sm:inline">{tr("导出", "Export")}</span>
           </a>
         </div>
       </header>
 
+      {/* Fixed Phase Tabs & Stats Strip */}
+      <nav className="relative z-10 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#e8e5de] bg-[#fbfaf7] px-5 py-1.5">
+        <div className="flex flex-wrap items-center gap-1">
+          {/* Tab 1: Conclusion */}
+          <button
+            type="button"
+            onClick={() => selectTab("synthesis")}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition cursor-pointer ${
+              activeTab === "synthesis"
+                ? "bg-white text-stone-900 shadow-xs border border-stone-200"
+                : hasSynthesis
+                  ? "text-stone-600 hover:bg-stone-100 hover:text-stone-900"
+                  : "text-stone-400 hover:bg-stone-100"
+            }`}
+          >
+            {latestSynthesisTurn?.status === "streaming" ? (
+              <Loader2 className="h-3 w-3 animate-spin text-emerald-600" />
+            ) : latestSynthesisTurn?.status === "error" ? (
+              <span className="h-2 w-2 rounded-full bg-rose-500" />
+            ) : hasSynthesis ? (
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  debate.status === "consensus" ? "bg-emerald-500" : "bg-amber-500"
+                }`}
+              />
+            ) : (
+              <Sparkles className="h-3 w-3 opacity-50" />
+            )}
+            {tr("最终结论", "Conclusion")}
+          </button>
+
+          {/* Round tabs */}
+          {rounds.map(([roundNum, roundTurns]) => {
+            const mTurns = roundTurns.filter((t) => t.roundType !== "human");
+            const streaming = mTurns.some((t) => t.status === "streaming");
+            const failed = mTurns.filter((t) => t.status === "error").length;
+            const active = activeTab === roundNum;
+            return (
+              <button
+                key={roundNum}
+                type="button"
+                onClick={() => selectTab(roundNum)}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition cursor-pointer ${
+                  active
+                    ? "bg-white text-stone-900 shadow-xs border border-stone-200"
+                    : "text-stone-600 hover:bg-stone-100 hover:text-stone-900"
+                }`}
+              >
+                {streaming && <Loader2 className="h-3 w-3 animate-spin text-blue-600" />}
+                {!streaming && failed > 0 && (
+                  <span
+                    className="h-1.5 w-1.5 rounded-full bg-rose-500"
+                    title={tr(`${failed} 个模型失败`, `${failed} failed`)}
+                  />
+                )}
+                {tr(`第 ${roundNum} 轮`, `R${roundNum}`)}
+              </button>
+            );
+          })}
+
+          {/* All view tab */}
+          <button
+            type="button"
+            onClick={() => selectTab("all")}
+            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium transition cursor-pointer ${
+              activeTab === "all"
+                ? "bg-white text-stone-900 shadow-xs border border-stone-200"
+                : "text-stone-500 hover:bg-stone-100 hover:text-stone-900"
+            }`}
+          >
+            {tr("全部", "All")}
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {rounds.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowTrajectory((v) => !v)}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                showTrajectory
+                  ? "border-stone-300 bg-white text-stone-900 shadow-xs"
+                  : "border-transparent text-stone-500 hover:bg-stone-100 hover:text-stone-800"
+              }`}
+            >
+              <GitCommitHorizontal className="h-3.5 w-3.5" />
+              {tr("轨迹", "Matrix")}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowStats((v) => !v)}
+            title={tr("查看本场 API 调用、Token 与缓存命中率", "View API calls, tokens, and cache hit rate")}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium tabular-nums transition cursor-pointer ${
+              showStats
+                ? "border-emerald-300 bg-emerald-50/80 text-emerald-800"
+                : "border-stone-200 bg-white text-stone-600 hover:border-stone-300 hover:text-stone-900"
+            }`}
+          >
+            <Activity className="h-3 w-3 text-emerald-600" />
+            {statsPillLabel}
+          </button>
+        </div>
+      </nav>
+
       {/* Main scroll area */}
-      <div className="flex-1 overflow-y-auto px-6 py-6">
-        <div className="mx-auto max-w-[1440px] space-y-6 animate-fade-in">
-          {/* Topic card */}
-          <div className="rounded-2xl border border-[#e6e3db] bg-white px-6 py-4.5 shadow-[0_1px_2px_rgba(28,25,23,0.03)]">
-            <div className="text-[11px] font-semibold tracking-wider text-stone-400">
-              {tr("原始议题", "TOPIC")}
+      <div ref={scrollRef} className="flex-1 overflow-y-auto px-5 py-4 lg:px-6">
+        <div className="mx-auto max-w-[1440px] space-y-4 animate-fade-in">
+          {/* Expandable Session Stats & Trajectory Drawers */}
+          {showStats && <SessionStatsPanel stats={stats} />}
+          {showTrajectory && (
+            <DebateTrajectory
+              debate={debate}
+              turns={turns}
+              onJumpToTurn={handleJumpToTurn}
+              onJumpToSynthesis={handleJumpToSynthesis}
+            />
+          )}
+
+          {/* Slim collapsible topic strip */}
+          <div className="rounded-xl border border-[#e6e3db] bg-white px-4 py-2.5">
+            <div className="flex items-start justify-between gap-3">
+              <p
+                className={`min-w-0 flex-1 whitespace-pre-wrap text-xs leading-relaxed text-stone-700 ${
+                  topicExpanded ? "" : "line-clamp-1"
+                }`}
+              >
+                <span className="mr-1.5 font-semibold text-stone-400">{tr("议题", "TOPIC")}</span>
+                {debate.topic}
+              </p>
+              {showTopicToggle && (
+                <button
+                  type="button"
+                  onClick={() => setTopicExpanded((v) => !v)}
+                  className="shrink-0 text-[11px] font-medium text-blue-600 hover:text-blue-700 cursor-pointer"
+                >
+                  {topicExpanded ? tr("收起", "Less") : tr("展开", "More")}
+                </button>
+              )}
             </div>
-            <p className="mt-1.5 whitespace-pre-wrap text-[14.5px] leading-relaxed text-stone-800">
-              {debate.topic}
-            </p>
-            {debate.context && (
-              <div className="mt-3 border-t border-[#f0eee9] pt-2.5 text-xs leading-relaxed text-stone-600">
-                <span className="font-medium text-stone-700">{tr("约束条件：", "Constraints: ")}</span>
+            {topicExpanded && debate.context && (
+              <div className="mt-2 border-t border-stone-100 pt-2 text-xs leading-relaxed text-stone-500">
+                <span className="font-medium text-stone-700">{tr("约束：", "Constraints: ")}</span>
                 {debate.context}
               </div>
             )}
           </div>
 
-          {/* Trajectory matrix (traceable stance evolution) */}
-          <DebateTrajectory debate={debate} turns={turns} onJumpToTurn={handleJumpToTurn} />
-
-          {/* Stale report banner after retrying a turn (#8) */}
+          {/* Stale report banner after retrying a turn */}
           {synthesisStale && !running && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/90 px-4 py-2.5 text-xs text-amber-900">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/90 px-4 py-2 text-xs text-amber-900">
               <span className="inline-flex items-center gap-1.5">
                 <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
-                {tr(
-                  "有参会模型刚重试更新了发言，当前总结报告可能已过期，建议重新生成。",
-                  "A participant turn was retried. The current synthesis report may be outdated."
-                )}
+                {tr("发言已更新，建议重新总结。", "A turn was retried. Consider re-summarizing.")}
               </span>
               <button
+                type="button"
                 onClick={() => void triggerSynthesize()}
                 className="rounded-lg bg-amber-600 px-3 py-1 text-[11px] font-medium text-white hover:bg-amber-700 cursor-pointer"
               >
-                {tr("立即重新总结", "Re-synthesize")}
+                {tr("重新总结", "Re-summarize")}
               </button>
             </div>
           )}
 
-          {/* Synthesis card (pinned near top when ready, streaming, or failed) */}
-          {(synthMarkdown || activeSynthesisTurn?.status === "streaming" || activeSynthFailed) && (
-            <section
-              className={`rounded-2xl border p-6 shadow-[0_2px_12px_rgba(28,25,23,0.04)] ${
-                activeSynthFailed
-                  ? "border-rose-200 bg-rose-50/40"
-                  : "border-emerald-200/90 bg-gradient-to-b from-emerald-50/50 via-white to-white"
-              }`}
-            >
-              <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5">
-                  <div
-                    className={`flex h-8 w-8 items-center justify-center rounded-xl text-white shadow-xs ${
-                      activeSynthFailed ? "bg-rose-600" : "bg-emerald-600"
-                    }`}
+          {/* Phase Tab Body */}
+          {activeTab === "synthesis" ? (
+            renderSynthesisCard(false)
+          ) : activeTab === "all" ? (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setAllSectionsCollapsed(false)}
+                    className="inline-flex items-center gap-1 rounded-md border border-stone-200 bg-white px-2 py-1 text-[11px] text-stone-600 hover:bg-stone-50 cursor-pointer"
                   >
-                    {activeSynthFailed ? <XCircle className="h-4 w-4" /> : <Sparkles className="h-4 w-4" />}
-                  </div>
-                  <div>
-                    <h3 className="text-sm font-semibold text-stone-900">
-                      {activeSynthFailed
-                        ? tr("综合报告生成失败", "Synthesis Failed")
-                        : debate.status === "consensus"
-                          ? tr("最终共识方案", "Final Consensus Solution")
-                          : tr("综合汇总报告", "Synthesis Report")}
-                    </h3>
-                    {activeSynthesisTurn?.model && (
-                      <div className="text-[11px] text-stone-500">
-                        {tr("总结模型：", "Synthesizer: ")}
-                        {activeSynthesisTurn.displayName} ({activeSynthesisTurn.model})
-                      </div>
-                    )}
-                  </div>
-                  {activeSynthesisTurn?.status === "streaming" && (
-                    <Loader2 className="h-4 w-4 animate-spin text-emerald-600" />
-                  )}
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  {synthesisTurns.length > 1 && (
-                    <div className="flex flex-wrap items-center gap-1 rounded-lg bg-stone-100/80 p-0.5">
-                      {synthesisTurns.map((st, idx) => {
-                        const isActive = st.id === activeSynthesisTurn?.id;
-                        return (
-                          <button
-                            key={st.id}
-                            onClick={() => setSelectedSynthIdx(idx)}
-                            className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition cursor-pointer ${
-                              isActive
-                                ? st.status === "error"
-                                  ? "bg-rose-600 text-white shadow-xs"
-                                  : "bg-white text-emerald-800 shadow-xs"
-                                : "text-stone-500 hover:text-stone-800"
-                            }`}
-                          >
-                            v{idx + 1} · {st.model || st.displayName}
-                            {st.status === "error" ? tr(" (失败)", " (failed)") : ""}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                  {activeSynthFailed && (
-                    <button
-                      onClick={() => void triggerSynthesize()}
-                      className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-rose-700 cursor-pointer"
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" />
-                      {tr("重试总结", "Retry Synthesis")}
-                    </button>
-                  )}
-                  {synthMarkdown && (
-                    <button
-                      onClick={handleCopy}
-                      className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-xs font-medium text-stone-700 hover:bg-stone-50 cursor-pointer"
-                    >
-                      {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                      {copied ? tr("已复制", "Copied") : tr("复制方案", "Copy")}
-                    </button>
-                  )}
-                </div>
-              </div>
-              {activeSynthFailed ? (
-                <div className="space-y-2 rounded-xl border border-rose-200 bg-white px-4 py-3 text-xs text-rose-700">
-                  <div>
-                    {tr("错误原因：", "Error: ")}
-                    {activeSynthesisTurn?.errorMessage || tr("总结模型调用失败", "Synthesis model failed")}
-                  </div>
-                  {activeSynthesisTurn?.content && (
-                    <div className="border-t border-rose-100 pt-2 text-stone-600">
-                      <div className="mb-1 text-[10px] font-medium text-stone-400">
-                        {tr("已接收的部分内容：", "Partial output:")}
-                      </div>
-                      <MarkdownView content={activeSynthesisTurn.content} />
-                    </div>
-                  )}
-                </div>
-              ) : synthMarkdown ? (
-                <MarkdownView content={synthMarkdown} />
-              ) : (
-                <div className="text-xs text-stone-500">
-                  {tr("正在汇总各方观点与证据…", "Synthesizing arguments and evidence…")}
-                </div>
-              )}
-              <SourcesFooter sources={synthSources} />
-            </section>
-          )}
-
-          {/* Rounds */}
-          {rounds.map(([roundNum, roundTurns]) => {
-            const humanTurns = roundTurns.filter((t) => t.roundType === "human");
-            const modelTurns = roundTurns.filter((t) => t.roundType !== "human");
-            return (
-              <section key={roundNum} className="space-y-4">
-                {humanTurns.map((h) => (
-                  <div
-                    key={h.id}
-                    className="flex items-start gap-3 rounded-xl border border-indigo-200 bg-indigo-50/70 px-4 py-3 text-sm text-indigo-950"
+                    <ChevronsUpDown className="h-3 w-3" />
+                    {tr("全部展开", "Expand all")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAllSectionsCollapsed(true)}
+                    className="inline-flex items-center gap-1 rounded-md border border-stone-200 bg-white px-2 py-1 text-[11px] text-stone-600 hover:bg-stone-50 cursor-pointer"
                   >
-                    <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-white">
-                      <User className="h-3.5 w-3.5" />
-                    </div>
-                    <div>
-                      <div className="text-xs font-semibold text-indigo-700">
-                        {tr("人类主持人插话", "Human Moderator")}
-                      </div>
-                      <p className="mt-0.5 whitespace-pre-wrap">{h.content}</p>
-                    </div>
-                  </div>
-                ))}
-
-                {modelTurns.length > 0 && (
-                  <>
-                    <div className="flex items-center gap-3">
-                      <h3 className="text-xs font-semibold tracking-wide text-stone-600">
-                        {roundNum === 1
-                          ? tr("第 1 轮 · 独立盲答", "Round 1 · Blind Opening")
-                          : tr(`第 ${roundNum} 轮 · 交叉质询与修正`, `Round ${roundNum} · Cross-Examination`)}
-                      </h3>
-                      <div className="h-px flex-1 bg-stone-200" />
-                    </div>
-                    <div className={`grid gap-4 ${gridCols}`}>
-                      {modelTurns.map((t) => (
-                        <TurnCard
-                          key={t.id}
-                          turn={t}
-                          participant={t.participantId ? participantMap.get(t.participantId) : undefined}
-                          anonymousMode={debate.anonymousMode}
-                          turnNotices={notices[t.id] ?? []}
-                          highlighted={highlightedTurnId === t.id}
-                          canRetry={!running && (t.roundType === "opening" || t.roundType === "debate")}
-                          onRetry={() => void onRetryTurn(t.id)}
-                        />
-                      ))}
-                    </div>
-                  </>
+                    <ChevronsDownUp className="h-3 w-3" />
+                    {tr("全部折叠", "Collapse all")}
+                  </button>
+                </div>
+                {hasSynthesis && (
+                  <button
+                    type="button"
+                    onClick={handleJumpToSynthesis}
+                    className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50/70 px-2.5 py-1 text-[11px] font-medium text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+                  >
+                    <ArrowDown className="h-3 w-3" />
+                    {tr("跳至结论", "Jump to conclusion")}
+                  </button>
                 )}
-              </section>
-            );
-          })}
+              </div>
+
+              {rounds.map(([roundNum, roundTurns]) => renderRoundSection(roundNum, roundTurns, true))}
+              {hasSynthesis && renderSynthesisCard(true)}
+            </>
+          ) : (
+            (() => {
+              const found = rounds.find(([rNum]) => rNum === activeTab);
+              if (!found) {
+                return (
+                  <div className="rounded-xl border border-dashed border-stone-200 bg-white px-6 py-8 text-center text-xs text-stone-400">
+                    {tr("该轮暂无发言", "No turns in this round yet")}
+                  </div>
+                );
+              }
+              return renderRoundSection(found[0], found[1], false);
+            })()
+          )}
         </div>
       </div>
 
       {/* Human moderator bar */}
-      <footer className="shrink-0 border-t border-[#e8e5de] bg-white/90 px-6 py-3 backdrop-blur-md">
-        <div className="mx-auto flex max-w-[1440px] items-center gap-2.5">
+      <footer className="shrink-0 border-t border-[#e8e5de] bg-white/90 px-5 py-2.5 backdrop-blur-md">
+        <div className="mx-auto flex max-w-[1440px] items-center gap-2">
           <input
             type="text"
             value={interjectText}
@@ -835,24 +1343,19 @@ export function DebateView({
             disabled={running}
             placeholder={
               running
-                ? tr(
-                    "当前轮次进行中，结束后可插话引导下一轮…",
-                    "Round in progress. You can steer the next round once it finishes…"
-                  )
-                : tr(
-                    "作为主持人插话：补充新约束、否决某个方向或追问细节，然后继续辩论…",
-                    "Interject as moderator: add constraints, veto an option, or ask a follow-up…"
-                  )
+                ? tr("本轮进行中，结束后可插话…", "Round in progress…")
+                : tr("插话引导下一轮…", "Interject to steer next round…")
             }
-            className="flex-1 rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2 text-sm text-stone-900 placeholder:text-stone-400 focus:border-stone-400 focus:bg-white focus:outline-none disabled:opacity-60"
+            className="flex-1 rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2 text-xs text-stone-900 placeholder:text-stone-400 focus:border-stone-400 focus:bg-white focus:outline-none disabled:opacity-60"
           />
           <button
+            type="button"
             onClick={handleInterject}
             disabled={running || sending || !interjectText.trim()}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-stone-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-stone-800 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-stone-900 px-3.5 py-2 text-xs font-medium text-white transition hover:bg-stone-800 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
           >
-            {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-            {tr("插话并继续辩论", "Interject & Continue")}
+            {sending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+            {tr("继续辩论", "Send")}
           </button>
         </div>
       </footer>

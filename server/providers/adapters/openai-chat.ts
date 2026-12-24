@@ -39,6 +39,7 @@ export async function runOpenAIChat(input: ModelRunInput): Promise<ModelRunResul
 
   let useTools = input.searchMode === "auto" || input.searchMode === "local";
   let useReasoning = Boolean(input.reasoningEffort);
+  let useStreamOptions = true;
   if (input.searchMode === "native") {
     collector.emit({
       type: "notice",
@@ -60,6 +61,9 @@ export async function runOpenAIChat(input: ModelRunInput): Promise<ModelRunResul
         messages,
         stream: true,
       };
+      if (useStreamOptions) {
+        body.stream_options = { include_usage: true };
+      }
       if (useReasoning && input.reasoningEffort) {
         body.reasoning_effort = mapChatReasoningEffort(input.reasoningEffort);
       }
@@ -77,6 +81,11 @@ export async function runOpenAIChat(input: ModelRunInput): Promise<ModelRunResul
 
       if (!res.ok) {
         const errText = await res.text().catch(() => "");
+        if (useStreamOptions && (res.status === 400 || res.status === 422) && /stream_options/i.test(errText)) {
+          useStreamOptions = false;
+          step--;
+          continue;
+        }
         if (useReasoning && (res.status === 400 || res.status === 422) && /reasoning|effort/i.test(errText)) {
           useReasoning = false;
           collector.emit({
@@ -104,6 +113,7 @@ export async function runOpenAIChat(input: ModelRunInput): Promise<ModelRunResul
       let assistantText = "";
       let finishReason = "";
       let sawDone = false;
+      let stepUsage: Record<string, unknown> | null = null;
       const toolCalls = new Map<number, { id: string; name: string; arguments: string }>();
 
       await readSseStream(res.body, (_, data) => {
@@ -120,6 +130,9 @@ export async function runOpenAIChat(input: ModelRunInput): Promise<ModelRunResul
         const err = chunk.error as { message?: string } | undefined;
         if (err?.message) {
           throw new Error(err.message);
+        }
+        if (chunk.usage && typeof chunk.usage === "object") {
+          stepUsage = chunk.usage as Record<string, unknown>;
         }
         const choices = chunk.choices as Array<Record<string, unknown>> | undefined;
         const firstChoice = choices?.[0];
@@ -158,6 +171,30 @@ export async function runOpenAIChat(input: ModelRunInput): Promise<ModelRunResul
           }
         }
       });
+
+      if (stepUsage) {
+        const u = stepUsage as Record<string, unknown>;
+        const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+        const promptDetails = u.prompt_tokens_details as Record<string, unknown> | undefined;
+        const completionDetails = u.completion_tokens_details as Record<string, unknown> | undefined;
+        const rawCached = promptDetails?.cached_tokens;
+        const rawReasoning = completionDetails?.reasoning_tokens;
+        const inputTokens = num(u.prompt_tokens);
+        const outputTokens = num(u.completion_tokens);
+        const totalTokens = num(u.total_tokens) || inputTokens + outputTokens;
+        collector.addUsage({
+          apiCalls: 1,
+          inputTokens,
+          outputTokens,
+          totalTokens,
+          ...(typeof rawCached === "number" && Number.isFinite(rawCached)
+            ? { cachedInputTokens: rawCached }
+            : {}),
+          ...(typeof rawReasoning === "number" && Number.isFinite(rawReasoning)
+            ? { reasoningTokens: rawReasoning }
+            : {}),
+        });
+      }
 
       const pendingCalls = Array.from(toolCalls.entries())
         .sort((a, b) => a[0] - b[0])

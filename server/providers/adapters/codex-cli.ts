@@ -206,6 +206,30 @@ export async function runCodexCli(input: ModelRunInput): Promise<ModelRunResult>
         }
       } else if (type === "turn.completed") {
         sawTurnCompleted = true;
+        const u = msg.usage as Record<string, unknown> | undefined;
+        if (u && typeof u === "object") {
+          const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+          const cacheRead = num(u.cached_input_tokens);
+          const cacheWrite = num(u.cache_write_input_tokens);
+          const inputTokens = Math.max(num(u.input_tokens), cacheRead + cacheWrite);
+          const outputTokens = num(u.output_tokens);
+          const reasoningTokens =
+            typeof u.reasoning_output_tokens === "number" &&
+            Number.isFinite(u.reasoning_output_tokens)
+              ? u.reasoning_output_tokens
+              : undefined;
+          collector.addUsage({
+            apiCalls: 1,
+            inputTokens,
+            outputTokens,
+            totalTokens: inputTokens + outputTokens,
+            ...(typeof u.cached_input_tokens === "number" ? { cachedInputTokens: cacheRead } : {}),
+            ...(typeof u.cache_write_input_tokens === "number" && cacheWrite > 0
+              ? { cacheCreationTokens: cacheWrite }
+              : {}),
+            ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
+          });
+        }
       } else if (type === "turn.failed") {
         const err = (msg.error ?? {}) as { message?: string };
         fatalError = err.message || "Codex 回合执行失败";
