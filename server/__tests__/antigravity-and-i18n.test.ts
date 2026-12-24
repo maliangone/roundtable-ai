@@ -94,19 +94,19 @@ describe("Antigravity CLI model parsing & args", () => {
 
     const parsed = parseAgyModelsOutput(sample);
     expect(parsed.models).toEqual([
-      "gemini-4-neon-high",
+      "gemini-4-neon",
       "gemini-pro-orchestrator-neon",
       "gemini-pro-orchestrator",
-      "claude-opus-5-5-high",
+      "claude-opus-5-5",
     ]);
-    expect(parsed.defaultModel).toBe("gemini-4-neon-high");
-    expect(parsed.modelReasoningLevels["gemini-4-neon-high"]).toEqual([
+    expect(parsed.defaultModel).toBe("gemini-4-neon");
+    expect(parsed.modelReasoningLevels["gemini-4-neon"]).toEqual([
       "low",
       "medium",
       "high",
       "xhigh",
     ]);
-    expect(parsed.modelReasoningLevels["claude-opus-5-5-high"]).toEqual([
+    expect(parsed.modelReasoningLevels["claude-opus-5-5"]).toEqual([
       "low",
       "medium",
       "high",
@@ -117,11 +117,11 @@ describe("Antigravity CLI model parsing & args", () => {
     expect(parsed.reasoningLevels).toEqual(["low", "medium", "high", "xhigh"]);
   });
 
-  it("buildAntigravityCliArgs clamps --effort and omits it for fixed-budget models", () => {
+  it("buildAntigravityCliArgs resolves effort suffix cleanly and omits --effort for fixed-budget models", () => {
     const provider = makeProvider({
       extra: {
         modelReasoningLevels: {
-          "gemini-4-neon-high": ["low", "medium", "high", "xhigh"],
+          "gemini-4-neon": ["low", "medium", "high", "xhigh"],
           "gemini-pro-orchestrator-neon": [],
         },
       },
@@ -130,24 +130,38 @@ describe("Antigravity CLI model parsing & args", () => {
     expect(mapAntigravityEffort("max", ["low", "medium", "high", "xhigh"])).toBe("xhigh");
     expect(mapAntigravityEffort("high", [])).toBeNull();
 
-    const argsVar = buildAntigravityCliArgs({
+    const argsMax = buildAntigravityCliArgs({
       provider,
-      model: "gemini-4-neon-high",
+      model: "gemini-4-neon",
       reasoningEffort: "max",
     });
-    expect(argsVar).toContain("--input-format");
-    expect(argsVar).toContain("stream-json");
-    expect(argsVar).toContain("--output-format");
-    expect(argsVar).toContain("--model");
-    expect(argsVar).toContain("gemini-4-neon-high");
-    expect(argsVar).toContain("--effort");
-    expect(argsVar[argsVar.indexOf("--effort") + 1]).toBe("xhigh");
+    expect(argsMax).toContain("--input-format");
+    expect(argsMax).toContain("stream-json");
+    expect(argsMax).toContain("--output-format");
+    expect(argsMax).toContain("--model");
+    expect(argsMax[argsMax.indexOf("--model") + 1]).toBe("gemini-4-neon-xhigh");
+    expect(argsMax).not.toContain("--effort");
+
+    const argsLow = buildAntigravityCliArgs({
+      provider,
+      model: "gemini-4-neon",
+      reasoningEffort: "low",
+    });
+    expect(argsLow[argsLow.indexOf("--model") + 1]).toBe("gemini-4-neon-low");
+    expect(argsLow).not.toContain("--effort");
+
+    const argsDefault = buildAntigravityCliArgs({
+      provider,
+      model: "gemini-4-neon",
+    });
+    expect(argsDefault[argsDefault.indexOf("--model") + 1]).toBe("gemini-4-neon-high");
 
     const argsFixed = buildAntigravityCliArgs({
       provider,
       model: "gemini-pro-orchestrator-neon",
       reasoningEffort: "high",
     });
+    expect(argsFixed[argsFixed.indexOf("--model") + 1]).toBe("gemini-pro-orchestrator-neon");
     expect(argsFixed).not.toContain("--effort");
   });
 });

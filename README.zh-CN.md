@@ -6,7 +6,7 @@
 
 ---
 
-把 **2–10 个席位**（Claude Code、Codex / ChatGPT、Antigravity CLI `agy`、Gemini CLI、Magpie / Ollama / LM Studio，或任意 OpenAI / Anthropic / Gemini 兼容 API）拉进同一个本地讨论组。全部数据存储在本地 SQLite，无云端上报。
+把 **2–10 个席位**（Claude Code、Codex / ChatGPT、Antigravity CLI `agy`、Magpie / Ollama / LM Studio，或任意 OpenAI / Anthropic / Gemini 兼容 API）拉进同一个本地讨论组。全部数据存储在本地 SQLite，无云端上报。
 
 参考 [yetone/magpie](https://github.com/yetone/magpie) 的多协议接入与本机订阅复用思路，使用 **Bun + Hono + SQLite (`bun:sqlite`) + React 19 + Vite + Tailwind CSS v4** 构建。
 
@@ -30,7 +30,7 @@
 ## 核心特性
 
 - **本机订阅免密复用**
-  - 自动发现并接入本机已登录的 **Claude Code** (`claude`)、**Codex / ChatGPT** (`codex`)、**Antigravity CLI** (`agy`) 与 **Gemini CLI** (`gemini`)。
+  - 自动发现并接入本机已登录的 **Claude Code** (`claude`)、**Codex / ChatGPT** (`codex`) 与 **Antigravity CLI** (`agy`)。
   - 动态读取本机缓存（`~/.claude.json`、`~/.codex/models_cache.json`、`agy models`）获取最新模型列表及各自支持的 Reasoning 档位。
   - 一键检测并接入本机 **Magpie** 网关 (`http://127.0.0.1:3425/v1`)，内置 **13 个 API 预设**（OpenAI Responses/Chat、Anthropic、Google Gemini、DeepSeek、Kimi、GLM、通义千问、火山方舟、OpenRouter、Ollama、LM Studio 及自定义中转站）。
 - **结构化辩论与防虚假共识**
@@ -56,10 +56,10 @@
 ### Windows（免命令行双击启动）
 
 在资源管理器中双击：
-- **`启动 AI Forum.vbs`**：静默启动本地服务并自动打开浏览器 `http://127.0.0.1:3847`（异常时会弹窗并记录到 `data/launch.log`）
-- **`创建桌面快捷方式.vbs`**：在桌面创建 **AI Forum** 快捷方式
-- **`停止 AI Forum.vbs`**：安全停止本地服务（也可在界面左下角点「退出 → 确认关闭」）
-- **`启动 AI Forum (调试日志窗口).bat`**：调试模式下查看实时日志
+- **`start-roundtable.vbs`**：静默启动本地服务并自动打开浏览器 `http://127.0.0.1:3847`（异常时会弹窗并记录到 `data/launch.log`）
+- **`create-shortcut.vbs`**：在桌面创建 **Roundtable AI** 快捷方式
+- **`stop-roundtable.vbs`**：安全停止本地服务（也可在界面左下角点「退出 → 确认关闭」）
+- **`start-roundtable-debug.bat`**：调试模式下查看实时日志
 
 ### 命令行
 
@@ -90,3 +90,7 @@ bun run build       # 构建前端产物到 dist/
 - API Key 仅存储在本地 `data/ai-forum.db`（已加入 `.gitignore`），前端永远只接收脱敏预览。
 - 更换 API 服务商有效域名时会自动清空已存 Key，防止误发泄露。
 - 本地网页抓取内置 SSRF 防护，屏蔽 loopback、内网段、十六进制 IPv4 映射 IPv6 与 link-local 地址。
+
+## 许可证
+
+本项目基于 [MIT License](LICENSE) 开源。

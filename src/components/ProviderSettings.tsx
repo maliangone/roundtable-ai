@@ -386,8 +386,8 @@ export function ProviderSettings({
               <div className="flex items-center justify-between">
                 <p className="text-xs text-stone-600">
                   {tr(
-                    "自动检测本机已安装的 Claude Code、Codex、Antigravity CLI (agy)、Gemini CLI 登录态，以及 Magpie 本地网关。",
-                    "Auto-detects installed Claude Code, Codex, Antigravity CLI (agy), Gemini CLI auth states, and local Magpie gateway."
+                    "自动检测本机已安装的 Claude Code、Codex、Antigravity CLI (agy) 登录态，以及 Magpie 本地网关。",
+                    "Auto-detects installed Claude Code, Codex, and Antigravity CLI (agy) auth states, plus the local Magpie gateway."
                   )}
                 </p>
                 <button

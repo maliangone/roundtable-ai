@@ -2,6 +2,7 @@
   "name": "roundtable-ai",
   "version": "1.0.0",
   "description": "Local multi-model AI roundtable for structured debate, web-grounded cross-examination, and consensus synthesis.",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "scripts": {

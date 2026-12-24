@@ -487,8 +487,8 @@ export default function App() {
     }
     showToast(
       tr(
-        "服务未能及时退出，请双击「停止 AI Forum.vbs」重试",
-        'Server did not exit in time. Double-click "停止 AI Forum.vbs" to stop it.'
+        "服务未能及时退出，请双击 stop-roundtable.vbs 重试",
+        'Server did not exit in time. Double-click "stop-roundtable.vbs" to stop it.'
       )
     );
   }
@@ -547,8 +547,8 @@ export default function App() {
           </div>
           <p className="mt-2 text-sm text-stone-500">
             {tr(
-              "你可以直接关闭此浏览器标签页。下次双击 启动 AI Forum.vbs 或桌面快捷方式即可重新打开。",
-              "You can close this tab now. Double-click the launcher or desktop shortcut to start again."
+              "你可以直接关闭此浏览器标签页。下次双击 start-roundtable.vbs 或桌面快捷方式即可重新打开。",
+              "You can close this tab now. Double-click start-roundtable.vbs or the desktop shortcut to start again."
             )}
           </p>
         </div>

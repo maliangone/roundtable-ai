@@ -579,12 +579,12 @@ export function NewDebateComposer({
                     return (
                       <div
                         key={slot.key}
-                        className="flex flex-wrap items-center gap-2 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2"
+                        className="flex flex-wrap items-center gap-1.5 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2"
                       >
                         <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-stone-900 text-[11px] font-semibold text-white">
                           {String.fromCharCode(65 + idx)}
                         </span>
-                        <span className="min-w-[130px] text-xs font-medium text-stone-800">
+                        <span className="min-w-[115px] max-w-[155px] truncate text-xs font-medium text-stone-800" title={p.name}>
                           {p.name}
                         </span>
                         <ModelCombobox
@@ -594,7 +594,7 @@ export function NewDebateComposer({
                           allowCustom
                           onChange={(m) => updateSlotModel(slot.key, m)}
                           placeholder={tr("搜索或输入模型 ID…", "Search or enter model ID…")}
-                          className="min-w-[180px] max-w-[240px] flex-1"
+                          className="min-w-[155px] max-w-[205px] flex-1"
                         />
                         {reasoningOpts.levels.length > 0 && (
                           <select
@@ -624,9 +624,9 @@ export function NewDebateComposer({
                           value={slot.roleHint ?? ""}
                           onChange={(e) => updateSlotRole(slot.key, e.target.value)}
                           placeholder={tr("角色视角(可选，如红队挑刺)", "Role lens (optional)")}
-                          className="w-36 rounded-lg border border-stone-200 bg-white px-2 py-1 text-[11px] text-stone-700 placeholder:text-stone-400 focus:border-stone-400 focus:outline-none"
+                          className="w-32 rounded-lg border border-stone-200 bg-white px-2 py-1 text-[11px] text-stone-700 placeholder:text-stone-400 focus:border-stone-400 focus:outline-none"
                         />
-                        <label className="flex items-center gap-1 text-[11px] text-stone-500 cursor-pointer">
+                        <label className="flex shrink-0 items-center gap-1 whitespace-nowrap text-[11px] text-stone-500 cursor-pointer">
                           <input
                             type="radio"
                             name="synth"
@@ -638,7 +638,7 @@ export function NewDebateComposer({
                         </label>
                         <button
                           onClick={() => removeParticipant(slot.key)}
-                          className="rounded p-1 text-stone-400 hover:bg-stone-200 hover:text-stone-700 cursor-pointer"
+                          className="ml-auto shrink-0 rounded p-1 text-stone-400 hover:bg-stone-200 hover:text-stone-700 cursor-pointer"
                           title={tr("移除", "Remove")}
                         >
                           <X className="h-3.5 w-3.5" />

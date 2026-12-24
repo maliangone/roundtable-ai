@@ -70,14 +70,13 @@ export function parseAgyModelsOutput(raw: string): ParsedAgyModels {
       modelReasoningLevels[base] = [];
       continue;
     }
-    const preferred = fam.slugs.includes(`${base}-high`) ? `${base}-high` : fam.slugs[0];
-    models.push(preferred);
-    modelReasoningLevels[preferred] = REASONING_EFFORT_ORDER.filter((lvl) => fam.levels.has(lvl));
+    models.push(base);
+    modelReasoningLevels[base] = REASONING_EFFORT_ORDER.filter((lvl) => fam.levels.has(lvl));
   }
 
-  const defaultModel = models.includes("gemini-4-neon-high")
-    ? "gemini-4-neon-high"
-    : models[0] ?? "gemini-4-neon-high";
+  const defaultModel = models.includes("gemini-4-neon")
+    ? "gemini-4-neon"
+    : models[0] ?? "gemini-4-neon";
   const reasoningLevels =
     unionLevels.size > 0
       ? REASONING_EFFORT_ORDER.filter((lvl) => unionLevels.has(lvl))
@@ -88,6 +87,48 @@ export function parseAgyModelsOutput(raw: string): ParsedAgyModels {
     defaultModel,
     reasoningLevels,
     modelReasoningLevels,
+  };
+}
+
+export function resolveAntigravityModelSlug(
+  model: string,
+  reasoningEffort?: ReasoningEffort,
+  supportedLevels?: ReasoningEffort[]
+): { slug: string; passEffortFlag: ReasoningEffort | null } {
+  if (!model) return { slug: model, passEffortFlag: null };
+
+  // Fixed-budget model (e.g., Orchestrator): keep exact slug, omit --effort
+  if (supportedLevels !== undefined && supportedLevels.length === 0) {
+    return { slug: model, passEffortFlag: null };
+  }
+
+  const suffixMatch = model.match(AGY_EFFORT_SUFFIX_RE);
+  if (suffixMatch) {
+    const base = suffixMatch[1];
+    if (reasoningEffort) {
+      const mapped = mapAntigravityEffort(reasoningEffort, supportedLevels);
+      if (mapped) {
+        return { slug: `${base}-${mapped}`, passEffortFlag: null };
+      }
+    }
+    return { slug: model, passEffortFlag: null };
+  }
+
+  if (supportedLevels && supportedLevels.length > 0) {
+    const mapped = reasoningEffort
+      ? mapAntigravityEffort(reasoningEffort, supportedLevels)
+      : supportedLevels.includes("high")
+        ? "high"
+        : supportedLevels[0];
+    if (mapped) {
+      return { slug: `${model}-${mapped}`, passEffortFlag: null };
+    }
+  }
+
+  // Unknown/custom non-suffixed model: keep slug and pass --effort if requested
+  return {
+    slug: model,
+    passEffortFlag: reasoningEffort ? mapAntigravityEffort(reasoningEffort) : null,
   };
 }
 
@@ -126,19 +167,21 @@ export function buildAntigravityCliArgs(
     "--disable-slash-commands",
   ];
   if (input.model) {
-    args.push("--model", input.model);
-  }
-  if (input.reasoningEffort) {
     const modelMap = input.provider.extra?.modelReasoningLevels as
       | Record<string, unknown>
       | undefined;
-    const rawLevels = input.model && modelMap ? modelMap[input.model] : undefined;
+    const rawLevels = modelMap ? modelMap[input.model] : undefined;
     const supportedLevels = Array.isArray(rawLevels)
       ? rawLevels.filter(isValidReasoningEffort)
       : undefined;
-    const mapped = mapAntigravityEffort(input.reasoningEffort, supportedLevels);
-    if (mapped) {
-      args.push("--effort", mapped);
+    const { slug, passEffortFlag } = resolveAntigravityModelSlug(
+      input.model,
+      input.reasoningEffort,
+      supportedLevels
+    );
+    args.push("--model", slug);
+    if (passEffortFlag) {
+      args.push("--effort", passEffortFlag);
     }
   }
   return args;

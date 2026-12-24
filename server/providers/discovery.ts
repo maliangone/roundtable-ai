@@ -438,8 +438,9 @@ async function discoverAntigravityCli(): Promise<DiscoveredSubscription & { cach
       authFound: false,
       authDetail: "未检测到 agy 可执行文件",
       available: false,
-      defaultModel: "gemini-4-neon-high",
-      models: ["gemini-4-neon-high", "gemini-4-carbon-high", "gemini-4-hydrogen-high"],
+      defaultModel: "gemini-4-neon",
+      models: ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"],
+      defaultReasoningEffort: "high",
       cacheLoaded: false,
       note: "复用本机 Antigravity CLI (agy) 登录态，支持 Gemini 4 Neon / Carbon / Hydrogen 等原生模型",
     };
@@ -483,13 +484,14 @@ async function discoverAntigravityCli(): Promise<DiscoveredSubscription & { cach
         cliFound: true,
         cliPath,
         authFound: true,
-        authDetail: `已登录 Antigravity CLI (共 ${parsed.models.length} 个模型)`,
+        authDetail: "已登录 Antigravity CLI",
         available: true,
         defaultModel: parsed.defaultModel,
         models: parsed.models,
         reasoningLevels: parsed.reasoningLevels,
         modelReasoningLevels: parsed.modelReasoningLevels,
-        note: "复用本机 Antigravity CLI (agy) 登录态，支持 Gemini 4 Neon / Carbon / Hydrogen 与 --effort 推理强度",
+        defaultReasoningEffort: "high",
+        note: "复用本机 Antigravity CLI (agy) 登录态，支持 Gemini 4 Neon / Carbon / Hydrogen 与 Reasoning 强度调节",
       };
     } else {
       value = {
@@ -501,9 +503,10 @@ async function discoverAntigravityCli(): Promise<DiscoveredSubscription & { cach
         authFound: false,
         authDetail: "已安装 agy，请先运行 agy login 登录",
         available: false,
-        defaultModel: "gemini-4-neon-high",
-        models: ["gemini-4-neon-high", "gemini-4-carbon-high", "gemini-4-hydrogen-high"],
-        note: "复用本机 Antigravity CLI (agy) 登录态，支持 Gemini 4 Neon / Carbon / Hydrogen 与 --effort 推理强度",
+        defaultModel: "gemini-4-neon",
+        models: ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"],
+        defaultReasoningEffort: "high",
+        note: "复用本机 Antigravity CLI (agy) 登录态，支持 Gemini 4 Neon / Carbon / Hydrogen 与 Reasoning 强度调节",
       };
     }
   } catch {
@@ -516,9 +519,10 @@ async function discoverAntigravityCli(): Promise<DiscoveredSubscription & { cach
       authFound: false,
       authDetail: "已安装 agy，但读取模型列表超时或失败（可尝试运行 agy login）",
       available: false,
-      defaultModel: "gemini-4-neon-high",
-      models: ["gemini-4-neon-high", "gemini-4-carbon-high", "gemini-4-hydrogen-high"],
-      note: "复用本机 Antigravity CLI (agy) 登录态，支持 Gemini 4 Neon / Carbon / Hydrogen 与 --effort 推理强度",
+      defaultModel: "gemini-4-neon",
+      models: ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"],
+      defaultReasoningEffort: "high",
+      note: "复用本机 Antigravity CLI (agy) 登录态，支持 Gemini 4 Neon / Carbon / Hydrogen 与 Reasoning 强度调节",
     };
   }
 
@@ -591,7 +595,7 @@ async function probeMagpieGateway(): Promise<MagpieGatewayStatus> {
 
 export async function discoverLocalSubscriptions(): Promise<DiscoveryResult> {
   const [agy, magpie] = await Promise.all([discoverAntigravityCli(), probeMagpieGateway()]);
-  const subscriptions = [discoverClaude(), discoverCodex(), agy, discoverGeminiCli()].map(
+  const subscriptions = [discoverClaude(), discoverCodex(), agy].map(
     ({ cacheLoaded: _cacheLoaded, ...sub }) => sub
   );
   return {
@@ -603,7 +607,7 @@ export async function discoverLocalSubscriptions(): Promise<DiscoveryResult> {
 
 export async function seedDiscoveredSubscriptions(): Promise<DiscoveryResult> {
   const [agy, magpie] = await Promise.all([discoverAntigravityCli(), probeMagpieGateway()]);
-  const detailed = [discoverClaude(), discoverCodex(), agy, discoverGeminiCli()];
+  const detailed = [discoverClaude(), discoverCodex(), agy];
 
   for (const sub of detailed) {
     if (!sub.available) continue;
@@ -650,20 +654,33 @@ export async function seedDiscoveredSubscriptions(): Promise<DiscoveryResult> {
             : sub.protocol === "codex-cli" && sub.cacheLoaded
               ? LEGACY_CODEX_FALLBACK_MODELS
               : new Set<string>();
-        const customModels = existing.models.filter(
-          (m) => !freshSet.has(m) && !staleSet.has(m)
-        );
+        const customModels = existing.models.filter((m) => {
+          if (freshSet.has(m) || staleSet.has(m)) return false;
+          if (sub.protocol === "antigravity-cli") {
+            const stripped = m.replace(/-(low|medium|high|xhigh|max)$/, "");
+            if (stripped !== m && freshSet.has(stripped)) return false;
+          }
+          return true;
+        });
         mergedModels = Array.from(new Set([...sub.models, ...customModels]));
       } else {
         mergedModels = Array.from(new Set([...sub.models, ...existing.models]));
       }
 
+      const agyDefaultStripped =
+        sub.protocol === "antigravity-cli"
+          ? existing.defaultModel.replace(/-(low|medium|high|xhigh|max)$/, "")
+          : "";
       const nextDefaultModel =
         existing.extra?.autoDiscovered &&
         ((sub.protocol === "claude-cli" && existing.defaultModel === "claude-sonnet-4-6") ||
           (sub.protocol === "codex-cli" && sub.cacheLoaded && existing.defaultModel === "gpt-5.4"))
           ? sub.defaultModel
-          : existing.defaultModel || sub.defaultModel;
+          : sub.protocol === "antigravity-cli" &&
+              agyDefaultStripped !== existing.defaultModel &&
+              sub.models.includes(agyDefaultStripped)
+            ? agyDefaultStripped
+            : existing.defaultModel || sub.defaultModel;
 
       upsertProvider({
         ...existing,

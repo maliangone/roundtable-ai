@@ -1,4 +1,4 @@
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const ROOT = resolve(import.meta.dir, "..");
@@ -8,11 +8,7 @@ if (process.platform !== "win32") {
   process.exit(0);
 }
 
-const files = readdirSync(ROOT);
-const vbsName = files.find(
-  (f) => f.endsWith(".vbs") && f.includes("AI Forum") && !f.includes("停止") && !f.includes("快捷")
-);
-const targetVbs = vbsName ? join(ROOT, vbsName) : join(ROOT, "launch.vbs");
+const targetVbs = join(ROOT, "start-roundtable.vbs");
 
 if (!existsSync(targetVbs)) {
   console.error(`Launcher not found: ${targetVbs}`);
@@ -24,11 +20,11 @@ const ps = `
 $ErrorActionPreference = 'Stop'
 $ws = New-Object -ComObject WScript.Shell
 $desktop = [Environment]::GetFolderPath('Desktop')
-$lnk = $ws.CreateShortcut((Join-Path $desktop 'AI Forum.lnk'))
+$lnk = $ws.CreateShortcut((Join-Path $desktop 'Roundtable AI.lnk'))
 $lnk.TargetPath = "$env:SystemRoot\\System32\\wscript.exe"
 $lnk.Arguments = '"' + $env:AI_FORUM_TARGET_VBS + '"'
 $lnk.WorkingDirectory = $env:AI_FORUM_WORK_DIR
-$lnk.Description = 'AI Forum - Multi-model Debate Studio'
+$lnk.Description = 'Roundtable AI - Multi-Model Debate Studio'
 $lnk.Save()
 if (-not (Test-Path -LiteralPath $lnk.FullName)) { throw "Shortcut file was not created" }
 Write-Output ("Created shortcut: " + $lnk.FullName)

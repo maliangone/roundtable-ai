@@ -6,7 +6,7 @@ Local multi-model AI roundtable for **structured debate, web-grounded cross-exam
 
 ---
 
-Bring **2–10 seats** across Claude Code, Codex / ChatGPT, Antigravity CLI (`agy`), Gemini CLI, local gateways (Magpie / Ollama / LM Studio), or any OpenAI / Anthropic / Gemini-compatible API into one local studio. Every seat runs **Round 1 Blind Opening → Round 2+ Anonymous Cross-Examination → Live Web Verification → Synthesis Report**.
+Bring **2–10 seats** across Claude Code, Codex / ChatGPT, Antigravity CLI (`agy`), local gateways (Magpie / Ollama / LM Studio), or any OpenAI / Anthropic / Gemini-compatible API into one local studio. Every seat runs **Round 1 Blind Opening → Round 2+ Anonymous Cross-Examination → Live Web Verification → Synthesis Report**.
 
 Inspired by [yetone/magpie](https://github.com/yetone/magpie)'s multi-protocol provider design and local subscription reuse. Built with **Bun + Hono + SQLite (`bun:sqlite`) + React 19 + Vite + Tailwind CSS v4** — local-first, zero cloud telemetry.
 
@@ -30,7 +30,7 @@ Inspired by [yetone/magpie](https://github.com/yetone/magpie)'s multi-protocol p
 ## Key Features
 
 - **Local CLI Subscription Reuse (Zero API Key Copy)**
-  - Auto-discovers installed & signed-in **Claude Code** (`claude`), **Codex / ChatGPT** (`codex`), **Antigravity CLI** (`agy`), and **Gemini CLI** (`gemini`).
+  - Auto-discovers installed & signed-in **Claude Code** (`claude`), **Codex / ChatGPT** (`codex`), and **Antigravity CLI** (`agy`).
   - Reads live local model caches (`~/.claude.json`, `~/.codex/models_cache.json`, `agy models`) including per-model supported reasoning effort levels.
   - One-click **Magpie** local gateway detection (`http://127.0.0.1:3425/v1`) and **13 API presets** (OpenAI Responses/Chat, Anthropic, Google Gemini, DeepSeek, Kimi, GLM, Qwen, Volcengine Ark, OpenRouter, Ollama, LM Studio, and Custom).
 - **Structured Debate & Anti-Sycophancy Engine**
@@ -60,10 +60,10 @@ Inspired by [yetone/magpie](https://github.com/yetone/magpie)'s multi-protocol p
 ### Windows (Zero-Terminal Launcher)
 
 Open the project folder in Explorer and double-click:
-- **`启动 AI Forum.vbs`** — starts the server silently in the background and opens `http://127.0.0.1:3847` in your default browser (with error dialog & `data/launch.log` diagnostics if anything fails).
-- **`创建桌面快捷方式.vbs`** — creates an **AI Forum** desktop shortcut.
-- **`停止 AI Forum.vbs`** — cleanly stops the local server (or use **Quit → Confirm** inside the app sidebar).
-- **`启动 AI Forum (调试日志窗口).bat`** — optional console launcher for live logs.
+- **`start-roundtable.vbs`** — starts the server silently in the background and opens `http://127.0.0.1:3847` in your default browser (with error dialog & `data/launch.log` diagnostics if anything fails).
+- **`create-shortcut.vbs`** — creates a **Roundtable AI** desktop shortcut.
+- **`stop-roundtable.vbs`** — cleanly stops the local server (or use **Quit → Confirm** inside the app sidebar).
+- **`start-roundtable-debug.bat`** — optional console launcher for live logs.
 
 ### CLI (Windows / macOS / Linux)
 
@@ -98,4 +98,4 @@ bun run build       # Build frontend bundle into dist/
 
 ## License
 
-Private/open preview — add a license file if you plan to accept external distributions.
+Licensed under the [MIT License](LICENSE).
