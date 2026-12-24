@@ -166,7 +166,7 @@ export function ProjectMemoryModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/40 p-4 backdrop-blur-[2px]">
+    <div className="settings-overlay fixed inset-0 z-50 flex items-center justify-center bg-stone-900/40 sm:p-4 backdrop-blur-[2px]">
       <div className="flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-2xl">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 px-6 py-4">
           <div className="min-w-0 flex-1">

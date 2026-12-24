@@ -947,7 +947,7 @@ export function DebateView({
   };
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="debate-pane flex h-full flex-col">
       {/* Compact single-row Header */}
       <header className="relative z-20 flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[#e8e5de] bg-white/85 px-5 py-2.5 backdrop-blur-md">
         <div className="min-w-0 flex-1">
@@ -1018,7 +1018,7 @@ export function DebateView({
               </button>
 
               {synthPopoverOpen && (
-                <div className="absolute right-0 top-full z-30 mt-1.5 w-[280px] space-y-2.5 rounded-xl border border-stone-200 bg-white p-3 shadow-xl animate-fade-in">
+                <div className="fixed inset-x-3 top-24 z-30 mt-1.5 max-h-[65dvh] overflow-y-auto sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:w-[280px] space-y-2.5 rounded-xl border border-stone-200 bg-white p-3 shadow-xl animate-fade-in">
                   <div className="text-[11px] font-medium text-stone-600">
                     {tr("选择总结模型", "Choose synthesizer")}
                   </div>
@@ -1220,7 +1220,7 @@ export function DebateView({
       </nav>
 
       {/* Main scroll area */}
-      <div ref={scrollRef} className="flex-1 overflow-y-auto px-5 py-4 lg:px-6">
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-2 py-3 sm:px-5 sm:py-4 lg:px-6">
         <div className="mx-auto max-w-[1440px] space-y-4 animate-fade-in">
           {/* Expandable Session Stats & Trajectory Drawers */}
           <Studio key={debate.id} debate={debate} turns={turns} running={running} jump={handleJumpToTurn} />
@@ -1354,7 +1354,7 @@ export function DebateView({
                 ? tr("本轮进行中，结束后可插话…", "Round in progress…")
                 : tr("插话引导下一轮…", "Interject to steer next round…")
             }
-            className="flex-1 rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2 text-xs text-stone-900 placeholder:text-stone-400 focus:border-stone-400 focus:bg-white focus:outline-none disabled:opacity-60"
+            className="min-w-0 flex-1 rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2 text-xs text-stone-900 placeholder:text-stone-400 focus:border-stone-400 focus:bg-white focus:outline-none disabled:opacity-60"
           />
           <button
             type="button"

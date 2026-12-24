@@ -522,3 +522,42 @@ html.dark .markdown-body th {
 html.dark .markdown-body hr {
   border-top-color: #34302c;
 }
+
+@media (max-width: 47.999rem) {
+  #navigation { flex: 1; }
+  #navigation aside { width: 100%; min-height: 30rem; }
+  .app-shell :is(input:not([type="checkbox"], [type="radio"]), select, textarea) {
+    max-width: 100%;
+    font-size: 16px;
+    min-height: 40px;
+  }
+  .app-shell :is(button, summary, a) { touch-action: manipulation; }
+  .app-shell :is(button, summary) { min-height: 36px; }
+  .debate-pane > header, .debate-pane > nav, .debate-pane > footer { padding: .375rem .625rem; }
+  .debate-pane > header > div:last-child { max-width: 100%; flex-wrap: wrap; }
+  .debate-pane > nav {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+  .debate-pane > nav > div { flex: none; flex-wrap: nowrap; }
+  .debate-pane > footer { padding-bottom: max(.5rem, env(safe-area-inset-bottom)); }
+  .settings-overlay > div { height: 100dvh; max-height: 100dvh; border-radius: 0; }
+  .settings-overlay > div > div { padding: .75rem; }
+  .settings-overlay > div > div:nth-child(2) {
+    overflow-x: auto;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .settings-overlay > div > div:nth-child(2) button { flex: none; padding-inline: .5rem; }
+  .settings-overlay .overflow-y-auto { overflow-wrap: anywhere; }
+  .settings-overlay .overflow-y-auto .flex { flex-wrap: wrap; }
+  .settings-overlay .overflow-y-auto .flex > * { max-width: 100%; }
+}
+
+/* Leave room for the conversation when a phone keyboard reduces the viewport. */
+@media (max-width: 47.999rem) and (max-height: 32rem) {
+  .app-shell:has(.debate-pane footer input:focus) > div:first-child,
+  .debate-pane:has(footer input:focus) > header,
+  .debate-pane:has(footer input:focus) > nav { display: none; }
+}

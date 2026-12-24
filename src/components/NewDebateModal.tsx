@@ -399,7 +399,7 @@ export function NewDebateComposer({
           : tr("关闭联网", "No search");
 
   return (
-    <div className="h-full w-full overflow-y-auto px-6 py-8 lg:px-10">
+    <div className="h-full w-full overflow-y-auto px-2 py-3 sm:px-6 sm:py-8 lg:px-10">
       <div className="mx-auto flex w-full max-w-[1120px] flex-col">
         <div className="mb-5">
           <h2 className="text-xl font-semibold tracking-tight text-stone-900">
@@ -407,7 +407,7 @@ export function NewDebateComposer({
           </h2>
         </div>
 
-        <div className="space-y-5 rounded-2xl border border-[#e6e3db] bg-white p-6 shadow-[0_4px_24px_rgba(28,25,23,0.04)] animate-fade-in">
+        <div className="space-y-5 rounded-2xl border border-[#e6e3db] bg-white p-3 sm:p-6 shadow-[0_4px_24px_rgba(28,25,23,0.04)] animate-fade-in">
           {/* Topic hero input */}
           <div>
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -533,7 +533,7 @@ export function NewDebateComposer({
                             allowCustom
                             onChange={(m) => updateSlotModel(slot.key, m)}
                             placeholder={tr("搜索或输入模型…", "Search model…")}
-                            className="min-w-[180px] flex-1"
+                            className="min-w-0 basis-full sm:min-w-[180px] sm:flex-1"
                           />
                           {reasoningOpts.levels.length > 0 && (
                             <select
@@ -733,7 +733,7 @@ export function NewDebateComposer({
                   <select
                     value={projectId}
                     onChange={(e) => setProjectId(e.target.value)}
-                    className="min-w-[200px] flex-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs text-stone-800 focus:border-stone-400 focus:outline-none"
+                    className="min-w-0 basis-full sm:min-w-[200px] sm:flex-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs text-stone-800 focus:border-stone-400 focus:outline-none"
                   >
                     <option value="">{tr("独立讨论（不归属项目）", "No project")}</option>
                     {projects.map((p) => (
@@ -803,7 +803,7 @@ export function NewDebateComposer({
                         }
                       }}
                       placeholder={tr("搜索总结模型…", "Search judge…")}
-                      className="min-w-[200px] flex-1"
+                      className="min-w-0 basis-full sm:min-w-[200px] sm:flex-1"
                     />
                     {pickedOpt && synthReasoningOpts.levels.length > 0 && (
                       <select

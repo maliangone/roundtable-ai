@@ -82,7 +82,7 @@ export function Studio({ debate, turns, running, jump }: {
   return <details open={true} className="rounded-xl border border-stone-200 bg-white p-3 text-xs text-stone-700">
     <summary className="cursor-pointer font-medium">{tr("实时观点与分歧", "Live positions and disputes")} · R{rounds.length}
       {audit && tr(" · 上下文审计", " · Context audit")}</summary>
-    <div className="mt-3 space-y-2">
+    <div className="mt-1 space-y-2 sm:mt-3">
       <table className="w-full table-fixed text-left">
         <thead><tr><th className="w-1/4">{tr("席位", "Seat")}</th><th>{tr("最新观点 / 主持追问", "Latest point / chair question")}</th><th className="w-1/4">{tr("分歧", "Disputes")}</th></tr></thead>
         <tbody>{debate.participants.map(p => {
