@@ -1,0 +1,92 @@
+# Roundtable AI
+
+本地多模型 AI 圆桌辩论工具：**结构化盲答 → 匿名交叉质询 → 自主联网核验 → 诚实共识输出**。
+
+[English](README.md) · [简体中文](README.zh-CN.md)
+
+---
+
+把 **2–10 个席位**（Claude Code、Codex / ChatGPT、Antigravity CLI `agy`、Gemini CLI、Magpie / Ollama / LM Studio，或任意 OpenAI / Anthropic / Gemini 兼容 API）拉进同一个本地讨论组。全部数据存储在本地 SQLite，无云端上报。
+
+参考 [yetone/magpie](https://github.com/yetone/magpie) 的多协议接入与本机订阅复用思路，使用 **Bun + Hono + SQLite (`bun:sqlite`) + React 19 + Vite + Tailwind CSS v4** 构建。
+
+## 界面预览
+
+### 辩论视图 · 演进轨迹矩阵与共识报告
+> 可视化追踪每一轮的立场变化与联网检索痕迹，点击任意单元格直达对应发言，并可在顶部随时切换任意模型与推理强度重新总结。
+
+![Roundtable AI 辩论视图](docs/screenshots/debate-view.png)
+
+### 发起讨论 · 2–10 席位、可搜索模型框与 Reasoning 强度
+> 自由混搭本机订阅与 API 模型，输入关键词实时搜索型号（如输入 `5.5` 匹配 `claude-opus-5-5`，或直接输入自定义模型 ID），支持每席独立调节 Reasoning 强度，也提供一键「单模型左右互搏」。
+
+![Roundtable AI 发起讨论](docs/screenshots/composer.png)
+
+### 项目知识库 · 共享共识账本（方案 B）
+> 跨 Session 维护唯一事实来源（`生效中` / `悬而未决` / `已推翻`）、按 URL 全局去重的共享证据池，以及每个模型 ≤5 条的覆写制关注卡，避免多模型之间相互抄写导致上下文爆炸与污染。
+
+![Roundtable AI 项目知识库](docs/screenshots/project-kb.png)
+
+## 核心特性
+
+- **本机订阅免密复用**
+  - 自动发现并接入本机已登录的 **Claude Code** (`claude`)、**Codex / ChatGPT** (`codex`)、**Antigravity CLI** (`agy`) 与 **Gemini CLI** (`gemini`)。
+  - 动态读取本机缓存（`~/.claude.json`、`~/.codex/models_cache.json`、`agy models`）获取最新模型列表及各自支持的 Reasoning 档位。
+  - 一键检测并接入本机 **Magpie** 网关 (`http://127.0.0.1:3425/v1`)，内置 **13 个 API 预设**（OpenAI Responses/Chat、Anthropic、Google Gemini、DeepSeek、Kimi、GLM、通义千问、火山方舟、OpenRouter、Ollama、LM Studio 及自定义中转站）。
+- **结构化辩论与防虚假共识**
+  - **第 1 轮 · 独立盲答**：并行互不可见作答，消除锚定效应。
+  - **第 2+ 轮 · 匿名交叉质询**：支持匿名代号（`方案 A`–`方案 J`），仅凭逻辑与证据互辩。
+  - **严格共识判定**：仅当 ≥2 位参与者明确同意、零未决分歧且无失败回合时才判定达成共识；未收敛时诚实呈现共识部分与核心分歧。
+  - **自由 2–10 席位与左右互搏**：允许同一供应商多开席位（不同模型、不同推理强度、不同角色视角），并提供一键「单模型左右互搏」预设。
+  - **容错与回退**：支持单回合失败原地重试；若原定总结官所属供应商全程失败，会自动回退到唯一/首个成功的参会模型完成总结。
+  - **人类主持人插话**：任意轮结束后可补充约束或否决方向并继续下一轮。
+- **Reasoning 推理强度 & 可搜索模型下拉框**
+  - 参会模型与总结官均支持独立设置 `low / medium / high / xhigh / max / ultra / persistent`，自动映射到各 CLI 参数与 HTTP API 字段，不支持时优雅降级并提示；固定预算模型自动隐藏选择器。
+  - 全站模型选择器支持输入实时搜索（`.` 与 `-` 互通、多词匹配）、键盘导航、自定义模型 ID 与「默认」徽章，设置页顶部提供「当前默认模型总览」。
+- **原生优先 + 本地回退联网搜索**
+  - Claude Code、Codex、Antigravity CLI、OpenAI Responses、Anthropic、Gemini 优先使用原生联网；不支持原生联网的模型自动回退到本地工具循环（`web_search` + 带 SSRF 防护的 `fetch_webpage`）。
+  - 默认内置免 Key 的 DuckDuckGo，可切换 **Tavily / Brave Search / Exa / 自建 SearXNG**。
+- **中英文双语（`中 | EN`）**
+  - 侧边栏顶部一键切换中英文，界面文案、辩论 Prompt 与导出的 Markdown 报告同步切换。
+- **版本化总结与导出**
+  - 可指定任意已启用模型（不限于参会者）生成多版本报告（`v1`, `v2`, …），支持导出含演进轨迹表的 Markdown。
+
+## 快速启动
+
+### Windows（免命令行双击启动）
+
+在资源管理器中双击：
+- **`启动 AI Forum.vbs`**：静默启动本地服务并自动打开浏览器 `http://127.0.0.1:3847`（异常时会弹窗并记录到 `data/launch.log`）
+- **`创建桌面快捷方式.vbs`**：在桌面创建 **AI Forum** 快捷方式
+- **`停止 AI Forum.vbs`**：安全停止本地服务（也可在界面左下角点「退出 → 确认关闭」）
+- **`启动 AI Forum (调试日志窗口).bat`**：调试模式下查看实时日志
+
+### 命令行
+
+```bash
+# 安装依赖（需要 Bun）
+bun install
+
+# 开发模式（后端 :3847 + 前端 :5173）
+bun run dev
+
+# 生产构建并单端口启动（http://127.0.0.1:3847）
+bun run build
+bun run start
+```
+
+## 开发与测试
+
+```bash
+bun run typecheck   # TypeScript 类型检查
+bun test            # 单元与集成测试（12 个文件，73 项通过）
+bun run build       # 构建前端产物到 dist/
+```
+
+## 隐私与安全
+
+- 服务默认仅绑定 `127.0.0.1:3847`，对写操作校验本地 `Host` / `Origin` / `Sec-Fetch-Site`。
+- 关闭接口要求一次性本地令牌（`X-AI-Forum-Token`）。
+- API Key 仅存储在本地 `data/ai-forum.db`（已加入 `.gitignore`），前端永远只接收脱敏预览。
+- 更换 API 服务商有效域名时会自动清空已存 Key，防止误发泄露。
+- 本地网页抓取内置 SSRF 防护，屏蔽 loopback、内网段、十六进制 IPv4 映射 IPv6 与 link-local 地址。
