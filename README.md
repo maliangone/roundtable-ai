@@ -12,13 +12,13 @@ Inspired by [yetone/magpie](https://github.com/yetone/magpie)'s multi-protocol p
 
 ## Screenshots
 
-### Debate View · Trajectory Matrix & Consensus Report
-> Watch blind openings evolve through anonymous critique into verified consensus, inspect every web search trace, jump to any turn from the trajectory matrix, or re-synthesize with any model & reasoning effort.
+### Debate View · Phase Tabs, Usage Stats & Consensus Report
+> Navigate straight between **Conclusion | R1 | R2 | All** with fixed Phase Tabs, expand collapsible round accordions or the **Matrix** quick-jump table, and inspect real-time **API calls, input/output tokens, cache hit rate, and cost** per session and per model.
 
 ![Roundtable AI Debate View](docs/screenshots/debate-view.png)
 
-### New Debate Composer · 2–10 Seats, Searchable Models & Reasoning Effort
-> Mix local CLI subscriptions and API providers, type to search models (e.g. `5.5` matches `claude-opus-5-5`, or type any custom model ID), pick per-seat Reasoning Effort, or click **Solo Self-Debate** to pit one model against itself across 3 roles.
+### New Debate Composer · Minimal Defaults & Collapsible Advanced Settings
+> Start a debate in seconds with 2–10 seats, searchable models (e.g. `5.5` matches `claude-opus-5-5`, or any custom model ID), per-seat Reasoning Effort, and 1-click **Self-Debate**. Constraints, project memory, search mode, rounds, roles, and judge override live neatly inside **Advanced**.
 
 ![Roundtable AI New Debate Composer](docs/screenshots/composer.png)
 
@@ -53,6 +53,12 @@ Inspired by [yetone/magpie](https://github.com/yetone/magpie)'s multi-protocol p
   - **Consensus Ledger**: shared `active` / `open_dispute` / `superseded` decisions extracted from debates or edited manually (manual edits are protected from overwrite).
   - **Shared Evidence Pool**: URL-deduplicated citations across all models in a project.
   - **Model Watchlists**: compact overwrite-only cards (≤5 open doubts per model) with no duplicated facts.
+- **Phase Tabs, Quick-Jump Matrix & Collapsible Folding**
+  - Fixed top phase bar (`Conclusion | R1 | R2 | … | All`) auto-lands on **Conclusion** for completed debates and auto-focuses streaming synthesis live.
+  - Collapsible topic strip, foldable individual model cards (keeping stance summary & token footprint visible), collapsible round accordions with **Expand/Collapse all**, and a toggleable **Matrix** table with a **Conclusion** column for one-click jumping.
+- **Session Usage, Token & Cache Hit Rate Analytics**
+  - Captures API calls, input/output tokens, cache read/write tokens, reasoning/thinking tokens, and reported USD cost across local CLIs (Claude Code, Codex, Antigravity CLI, Gemini CLI) and HTTP APIs (OpenAI Chat/Responses, Anthropic, Gemini).
+  - Normalizes Anthropic vs. OpenAI/Gemini input-token accounting so **cache hit rate** (`cached / total input`) is consistent across providers, with a live summary pill, expandable KPI & per-model breakdown panel, and Markdown export stats.
 - **Versioned Synthesis & Export**
   - Re-synthesize any debate with **any** enabled model (not limited to participants) while keeping versioned history (`v1`, `v2`, …), and export the full transcript + trajectory matrix as Markdown.
 
@@ -84,7 +90,7 @@ bun run start
 
 ```bash
 bun run typecheck   # TypeScript strict check
-bun test            # Unit & integration tests (73 tests across 12 files)
+bun test            # Unit & integration tests (80 tests across 13 files)
 bun run build       # Build frontend bundle into dist/
 ```
 
