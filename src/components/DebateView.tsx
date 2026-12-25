@@ -189,6 +189,7 @@ function TurnCard({
   turn,
   participant,
   anonymousMode,
+  hidden,
   turnNotices,
   highlighted,
   collapsed,
@@ -199,6 +200,7 @@ function TurnCard({
   turn: Turn;
   participant: ParticipantConfig | undefined;
   anonymousMode: boolean;
+  hidden: boolean;
   turnNotices: string[];
   highlighted: boolean;
   collapsed: boolean;
@@ -237,9 +239,9 @@ function TurnCard({
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="truncate text-sm font-semibold text-stone-900">
-                <Brand source={turn} /> {turn.displayName}
+                {!hidden && <Brand source={turn} />} {turn.displayName}
               </span>
-              {anonymousMode && turn.anonymousLabel && (
+              {!hidden && anonymousMode && turn.anonymousLabel && (
                 <span className="shrink-0 rounded bg-stone-100 px-1.5 py-0.5 text-[10px] font-medium text-stone-500">
                   {turn.anonymousLabel}
                 </span>
@@ -303,7 +305,7 @@ function TurnCard({
                 {n}
               </div>
             ))}
-            <ToolTraces events={turn.toolEvents} />
+            {!hidden && <ToolTraces events={turn.toolEvents} />}
             {turn.status === "error" ? (
               <div className="space-y-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs text-rose-700">
                 <div>
@@ -407,10 +409,10 @@ function SourcesFooter({ sources }: { sources: Citation[] }) {
 
 export function DebateView({
   mapVersion,
-  debate,
+  debate: original,
   project,
   providers,
-  turns,
+  turns: originalTurns,
   running,
   synthesisStale,
   notices,
@@ -422,6 +424,23 @@ export function DebateView({
   onCancel,
 }: DebateViewProps) {
   const { locale, tr } = useI18n();
+  const hidden = !!original.studio?.maskIdentities;
+  // Project only the display data. Keep routing and future cloned configurations intact.
+  const debate = useMemo(() => ({
+    ...original,
+    participants: original.participants.map(p => {
+      if (hidden) return { ...p, displayName: p.anonymousLabel, model: "", roleHint: undefined, reasoningEffort: undefined };
+      const provider = providers.find(item => item.id === p.providerId);
+      return { ...p, presetId: provider?.presetId, protocol: provider?.protocol, kind: provider?.kind, baseUrl: provider?.baseUrl };
+    }),
+  }), [original, providers, hidden]);
+  const turns = useMemo(() => originalTurns.map(t => {
+    if (t.roundType === "human") return t;
+    const p = providers.find(item => item.id === t.providerId);
+    if (!hidden) return { ...t, presetId: p?.presetId, protocol: p?.protocol, kind: p?.kind, baseUrl: p?.baseUrl };
+    return { ...t, displayName: t.anonymousLabel ?? tr("综合官", "Synthesizer"),
+      model: null, providerId: t.participantId, errorMessage: null };
+  }), [originalTurns, providers, hidden, tr]);
   const interjectRef = useRef<HTMLInputElement>(null);
   const [interjectText, setInterjectText] = useState("");
   const [sending, setSending] = useState(false);
@@ -652,6 +671,13 @@ export function DebateView({
     : { levels: [] as ReasoningEffort[] };
 
   async function triggerSynthesize() {
+    if (hidden) {
+      setSynthPopoverOpen(false);
+      setSelectedSynthIdx(-1);
+      setUserPinnedTab(false);
+      await onSynthesize();
+      return;
+    }
     const picked = synthOptions.find((o) => o.key === effectiveSynthKey);
     if (!picked) return;
     setSynthPopoverOpen(false);
@@ -935,7 +961,8 @@ export function DebateView({
                     turn={t}
                     participant={t.participantId ? participantMap.get(t.participantId) : undefined}
                     anonymousMode={debate.anonymousMode}
-                    turnNotices={notices[t.id] ?? []}
+                    hidden={hidden}
+                    turnNotices={hidden ? [] : notices[t.id] ?? []}
                     highlighted={highlightedTurnId === t.id}
                     collapsed={Boolean(collapsedCards[t.id])}
                     onToggleCollapse={() =>
@@ -959,6 +986,7 @@ export function DebateView({
       <header className="relative z-20 flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[#e8e5de] bg-white/85 px-5 py-2.5 backdrop-blur-md">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
+            {hidden && <span title={tr("匿名展示", "Hidden identities")}><Brand source={{}} hidden size={23}/></span>}
             <h2 className="truncate text-sm font-semibold text-stone-900">{debate.title}</h2>
             {debate.status === "consensus" && (
               <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-medium text-emerald-800">
@@ -991,7 +1019,7 @@ export function DebateView({
               <span
                 key={p.id}
                 className="inline-flex shrink-0 items-center gap-1"
-                title={`${p.displayName} (${p.model}${p.reasoningEffort ? ` · ${p.reasoningEffort}` : ""})`}
+                title={hidden ? p.displayName : `${p.displayName} (${p.model}${p.reasoningEffort ? ` · ${p.reasoningEffort}` : ""})`}
               >
                 <span className="h-2 w-2 rounded-full" style={{ backgroundColor: p.color }} />
                 <span className="max-w-[120px] truncate">{p.displayName}</span>
@@ -1026,7 +1054,7 @@ export function DebateView({
 
               {synthPopoverOpen && (
                 <div className="fixed inset-x-3 top-24 z-30 mt-1.5 max-h-[65dvh] overflow-y-auto sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:w-[280px] space-y-2.5 rounded-xl border border-stone-200 bg-white p-3 shadow-xl animate-fade-in">
-                  <div className="text-[11px] font-medium text-stone-600">
+                  {!hidden && <><div className="text-[11px] font-medium text-stone-600">
                     {tr("选择总结模型", "Choose synthesizer")}
                   </div>
                   <ModelCombobox
@@ -1073,7 +1101,7 @@ export function DebateView({
                         </option>
                       ))}
                     </select>
-                  )}
+                  )}</>}
                   <button
                     type="button"
                     onClick={() => void triggerSynthesize()}
@@ -1103,7 +1131,7 @@ export function DebateView({
           )}
           <button
             type="button"
-            onClick={() => onCloneDebate(debate)}
+            onClick={() => onCloneDebate(original)}
             title={tr("复用此议题再开一局", "Clone into a new debate")}
             className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-50 cursor-pointer"
           >
@@ -1231,7 +1259,7 @@ export function DebateView({
         <div className="mx-auto max-w-[1440px] space-y-4 animate-fade-in">
           {/* Expandable Session Stats & Trajectory Drawers */}
           <Studio ask={q => { setInterjectText(prev => prev ? prev + " " + q : q); interjectRef.current?.focus(); }} mapVersion={mapVersion} key={debate.id} debate={debate} turns={turns} running={running} jump={handleJumpToTurn} />
-          {showStats && <SessionStatsPanel stats={stats} />}
+          {showStats && <SessionStatsPanel masked={hidden} stats={stats} />}
           {showTrajectory && (
             <DebateTrajectory
               debate={debate}

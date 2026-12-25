@@ -55,6 +55,9 @@ export function ViewpointMap({ debate, turns, calls, jump, ask }: Props) {
         {rounds.map(n => <option value={n} key={n}>R{n}</option>)}
       </select>
     </div>
+    {map?.stale && <p className="mb-2 text-amber-800">{tr(
+      "历史快照 · 较早的发言已重试，此图保留当时的观点。", "Historical snapshot · an earlier speech has since been retried."
+    )}</p>}
     <div className="map-root">{map?.headline || debate.topic.slice(0, 120)}</div>
     {map?.common && <p className="mb-1 break-words text-emerald-800">{tr("共同点", "Shared ground")} · {map.common}</p>}
     {map?.open && <p className="mb-1 break-words text-amber-800">{tr("待解决", "Open")} · {map.open}</p>}
@@ -67,7 +70,7 @@ export function ViewpointMap({ debate, turns, calls, jump, ask }: Props) {
             return <button key={seat} type="button" className="map-point" data-relation={pos.relation}
               onClick={() => jump(t.id, t.roundNumber)} title={tr("查看原话", "View speech")}>
               <span className="map-meta">
-                <Avatar label={seat} size={27} /><b>{seat}</b><Brand source={t} /><span className="truncate">{t.displayName}</span>
+                <Avatar label={seat} size={27} /><b>{seat}</b>{!debate.studio?.maskIdentities && <><Brand source={t} /><span className="truncate">{t.displayName}</span></>}
                 <small>R{t.roundNumber}</small><ArrowUpRight size={14} />
               </span>
               <span className="map-tag"><Icon size={13} />{label} {pos.target}</span>
@@ -78,7 +81,7 @@ export function ViewpointMap({ debate, turns, calls, jump, ask }: Props) {
         </div>
       </section>)}
     </div>
-    {map?.question && <div className="map-question">
+    {!map?.stale && map?.question && <div className="map-question">
       <MessageCircleQuestion size={18} />
       <span>{map.question}</span>
       <button type="button" onClick={() => ask(map.question)}><Plus size={14} />{tr("填入输入框", "Add to input")}</button>

@@ -125,7 +125,7 @@ export function Studio({ debate, turns, running, jump, ask, mapVersion }: {
       {auxiliary.length > 0 && <p>{tr("主持与小兵另计", "Additional host and helper usage")} · {auxiliary.length} {tr("次调用", "calls")} · {extraTokens.toLocaleString()} {tr("个已报告 token", "reported tokens")}
         {cache.input > 0 && ` · ${tr("缓存命中", "Cache hit")} ${(100 * cache.read / cache.input).toFixed(1)}%`}</p>}
       {error && <p>{tr("无法加载调用记录", "Unable to load calls")}</p>}
-      {calls.length > 0 && <details>
+      {!debate.studio?.maskIdentities && calls.length > 0 && <details>
         <summary className="cursor-pointer">{tr("调用记录", "Calls")} · {calls.length}</summary>
         {calls.map(row => {
           const c = { ...row, ...details[row.id] };

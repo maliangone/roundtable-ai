@@ -1,13 +1,16 @@
-import { brandFor } from "../../shared/brands.ts";
+import { iconFor } from "../../shared/brands.ts";
 
-type Identity = {
-  name?: string; displayName?: string; model?: string | null; presetId?: string | null; protocol?: string;
-};
-
-export function Brand({ source, size = 17 }: { source: Identity; size?: number }) {
-  const name = brandFor(source.model, source.presetId, source.protocol, source.displayName ?? source.name);
-  return name ? <img className="brand-mark" width={size} height={size} aria-hidden alt=""
-    src={`/brands/${name}.svg`} /> : null;
+export function Brand({ source, size = 17, hidden = false }: {
+  source: Parameters<typeof iconFor>[0]; size?: number; hidden?: boolean;
+}) {
+  const name = iconFor(source, hidden);
+  const fallback = ["local", "custom", "anonymous", "unknown"].includes(name);
+  return <img className="brand-mark" width={size} height={size} aria-hidden alt=""
+    src={`/${fallback ? "identities" : "brands"}/${name}.svg`}
+    onError={e => {
+      const img = e.currentTarget;
+      if (img.getAttribute("src") !== "/identities/unknown.svg") img.src = "/identities/unknown.svg";
+    }} />;
 }
 
 const crew = [

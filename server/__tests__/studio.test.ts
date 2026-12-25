@@ -473,3 +473,143 @@ test("brand lookup prioritizes model over gateway and does not treat a protocol 
   expect(brandFor("mini", null, "antigravity-cli")).toBe("antigravity");
   expect(brandFor("gpt-5-codex")).toBe("codex");
 });
+
+function chairReply(input: ModelRunInput) {
+  const data: { speakers: { seat: string }[]; pending: { speech: number; seat: string; text: string }[] } = JSON.parse(input.userPrompt);
+  return answer(JSON.stringify({
+    points: data.speakers.map(({ seat }) => ({ seat, point: "opinion" })),
+    ratings: data.pending.map(({ speech, seat, text }) => ({
+      speech, seat, marks: [3, 4, 5, 4, 5], why: "rated " + text,
+    })),
+  }));
+}
+
+test("retry cannot shift old grades or inherit a previous version's grade", async () => {
+  const { chairGrades } = await import("../../shared/credits.ts");
+  let n = 0;
+  const m = manager(async input => {
+    if (input.systemPrompt.startsWith("Chair")) return chairReply(input);
+    if (++n === 1) throw new Error("transient");
+    return answer("speech " + n);
+  });
+  const { id } = m.createAndStartDebate({ ...config, studio: { quick: true, host: true, scoring: true } });
+  await m.waitForCompletion(id);
+  const turns = listTurnsByDebate(id);
+  const grades = () => chairGrades(listTurnsByDebate(id), listCalls(id, true) as import("../../shared/credits.ts").ChairCall[]);
+  expect(grades().size).toBe(5);
+  m.retryTurn(id, turns[0].id);
+  await m.waitForCompletion(id);
+  expect(grades().size).toBe(6);
+  expect(grades().get(turns[0].id)?.why).toBe("rated speech 7");
+  expect(grades().get(turns[1].id)?.why).toBe("rated speech 2");
+  m.retryTurn(id, turns[1].id);
+  await m.waitForCompletion(id);
+  expect(grades().get(turns[1].id)?.why).toBe("rated speech 8");
+  expect(grades().get(turns[2].id)?.why).toBe("rated speech 3");
+});
+
+test("many short batches grade every pending speech with bounded chair pages", async () => {
+  const { chairGrades } = await import("../../shared/credits.ts");
+  const pages: number[] = [];
+  const m = manager(async input => {
+    if (input.systemPrompt.startsWith("Chair")) {
+      pages.push(JSON.parse(input.userPrompt).pending.length);
+      return chairReply(input);
+    }
+    return answer("stop here\nNEXT:STOP");
+  });
+  const { id } = m.createAndStartDebate({ ...config, studio: { quick: true, host: true, scoring: true } });
+  await m.waitForCompletion(id);
+  for (let i = 0; i < 6; i++) { m.resumeChat(id); await m.waitForCompletion(id); }
+  m.forceSynthesize(id);
+  await m.waitForCompletion(id);
+  expect(pages).toEqual([12, 2]);
+  expect(chairGrades(listTurnsByDebate(id), listCalls(id) as import("../../shared/credits.ts").ChairCall[]).size).toBe(14);
+});
+
+test("a subscribed cancelled chat does not lend the next retry its helper cache", async () => {
+  let jobs = 0, retry = false;
+  let ready!: () => void;
+  const gate = new Promise<void>(r => { ready = r; });
+  const m = manager(async input => {
+    if (input.provider.id === "worker") return answer("result " + ++jobs);
+    if (!input.userPrompt.includes("helper has already run")) return answer("HELPER:compute test\nTITLE: public");
+    if (retry) return answer("recovered");
+    ready();
+    await new Promise<void>(r => input.signal.addEventListener("abort", () => r(), { once: true }));
+    throw new Error("cancelled");
+  });
+  const { id } = m.createAndStartDebate({ ...config, studio: { quick: true, workerId: "worker" } });
+  const close = m.subscribe(id, () => {});
+  await gate;
+  m.cancelDebate(id);
+  retry = true;
+  m.retryTurn(id, listTurnsByDebate(id)[0].id);
+  await m.waitForCompletion(id);
+  expect(jobs).toBe(2);
+  close();
+});
+
+test("anonymous view hides identifying synthesis errors and enables anonymous model prompts", async () => {
+  const messages: string[] = [];
+  const m = manager(async input => {
+    if (input.systemPrompt.includes("Chief Synthesizer")) throw new Error("secret-model-404");
+    return answer("text");
+  });
+  const d = m.createAndStartDebate({ ...config, anonymousMode: false, studio: { maskIdentities: true } });
+  const close = m.subscribe(d.id, event => { if (event.type === "debate_error") messages.push(String(event.message)); });
+  await m.waitForCompletion(d.id);
+  expect(getDebateById(d.id)?.anonymousMode).toBe(true);
+  expect(messages).toHaveLength(1);
+  expect(messages[0]).not.toContain("secret-model-404");
+  close();
+});
+
+test("bundled identity fallbacks are distinct and anonymous view overrides known brands", async () => {
+  const { iconFor } = await import("../../shared/brands.ts");
+  expect(iconFor({ model: "gpt-4" }, true)).toBe("anonymous");
+  expect(iconFor({ name: "Anonymous", model: "claude" })).toBe("anonymous");
+  expect(iconFor({ kind: "api", baseUrl: "http://[::1]:1234" })).toBe("local");
+  expect(iconFor({ presetId: "custom", baseUrl: "https://localhost.example.test" })).toBe("custom");
+  expect(iconFor({ model: "../unknown.svg" })).toBe("unknown");
+  expect(iconFor({ model: "qwen3", presetId: "custom" })).toBe("qwen");
+  for (const id of ["anonymous", "unknown", "local", "custom"]) {
+    expect(await Bun.file(`public/identities/${id}.svg`).text()).toContain("<svg");
+  }
+});
+
+test("a partial chair response does not forfeit a remaining page or exceed the original cap", async () => {
+  let pages = 0;
+  const m = manager(async input => {
+    if (!input.systemPrompt.startsWith("Chair")) return answer("stop here\nNEXT:STOP");
+    pages++;
+    const data = JSON.parse(input.userPrompt);
+    data.pending = data.pending.slice(0, 6);
+    return chairReply({ ...input, userPrompt: JSON.stringify(data) });
+  });
+  const { id } = m.createAndStartDebate({ ...config, studio: { quick: true, host: true, scoring: true } });
+  await m.waitForCompletion(id);
+  for (let i = 0; i < 12; i++) { m.resumeChat(id); await m.waitForCompletion(id); }
+  m.forceSynthesize(id);
+  await m.waitForCompletion(id);
+  expect(pages).toBe(3);
+});
+
+test("retry preserves later chair snapshots but stale questions never guide new turns", async () => {
+  const { agenda } = await import("../debate/studio.ts");
+  let n = 0;
+  const m = manager(async input => {
+    if (!input.systemPrompt.startsWith("Chair")) return answer("statement");
+    return answer(JSON.stringify({ question: "question " + ++n,
+      points: [{ seat: "A", point: "first" }, { seat: "B", point: "second" }] }));
+  });
+  const { id } = m.createAndStartDebate({ ...config, maxRounds: 3, studio: { host: true } });
+  await m.waitForCompletion(id);
+  m.retryTurn(id, listTurnsByDebate(id)[0].id);
+  await m.waitForCompletion(id);
+  const reports = listCalls(id, true) as import("../../shared/credits.ts").ChairCall[];
+  const snapshot = JSON.parse(reports.find(r => r.roundNumber === 3)!.result!);
+  expect(snapshot.stale).toBe(true);
+  expect(snapshot.points).toHaveLength(2);
+  expect(agenda(id, 3, "new")).toBe("");
+});

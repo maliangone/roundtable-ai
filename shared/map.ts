@@ -12,6 +12,7 @@ export type Position = {
 export interface DiscussionMap {
   common: string;
   open: string;
+  stale?: boolean;
   headline: string;
   question: string;
   points: Position[];
@@ -40,6 +41,6 @@ export function readMap(raw: string | null | undefined, seats: string[]): Discus
       seen.add(seat);
     }
     if (points.length !== seats.length || !points.length) return null;
-    return { common: clean(data.common, 200), open: clean(data.open, 200), ratings: ratings(data.ratings, true), headline: clean(data.headline, 130), question: clean(data.question, 140), points };
+    return { stale: data.stale === true, common: clean(data.common, 200), open: clean(data.open, 200), ratings: ratings(data.ratings, true), headline: clean(data.headline, 130), question: clean(data.question, 140), points };
   } catch { return null; }
 }

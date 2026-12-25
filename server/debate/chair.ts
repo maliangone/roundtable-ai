@@ -1,7 +1,17 @@
+import { chairGrades, type ChairCall } from "../../shared/credits.ts";
 import { chatMemory } from "./chat.ts";
 import { agenda, listCalls } from "./studio.ts";
 import { rubric } from "./rubric.ts";
 import type { DebateRecord, TurnRecord } from "../types.ts";
+
+export const PAGE_SIZE = 12;
+
+export function pendingGrades(id: string, turns: TurnRecord[]) {
+  const rated = chairGrades(turns, listCalls(id, true) as ChairCall[]);
+  return turns.filter(t => t.status === "done" && t.participantId && t.roundType !== "synthesis")
+    .map((t, i) => ({ id: t.id, speech: i + 1, seat: t.anonymousLabel?.slice(-1), text: t.content }))
+    .filter(row => !rated.has(row.id));
+}
 
 export function chairPrompts(debate: DebateRecord, transcript: TurnRecord[], round: number) {
   const done = transcript.filter(t => t.status === "done" && t.roundNumber <= round && t.roundType !== "synthesis");
@@ -11,19 +21,8 @@ export function chairPrompts(debate: DebateRecord, transcript: TurnRecord[], rou
     return [{ seat: p.anonymousLabel.slice(-1), round: t.roundNumber, text: t.content.length > 1400 ? t.content.slice(0, 1050) + " […] " + t.content.slice(-350) : t.content,
       summary: t.stance?.summary?.slice(0, 240), disputes: t.stance?.disagreements.slice(0, 3).map(d => d.slice(0, 120)) }];
   });
-  const rated = new Set<number>();
-  if (debate.studio?.quick && debate.studio.scoring) {
-    for (const call of listCalls(debate.id, true) as { kind: string; result?: string }[]) {
-      if (call.kind !== "host" || !call.result) continue;
-      try {
-        for (const r of JSON.parse(call.result).ratings ?? []) if (r.speech) rated.add(r.speech);
-      } catch { /* Ignore unstructured legacy summaries. */ }
-    }
-  }
   const pending = debate.studio?.quick && debate.studio.scoring
-    ? done.filter(t => t.participantId).map((t, i) => ({
-      speech: i + 1, seat: t.anonymousLabel?.slice(-1), text: t.content,
-    })).filter(row => !rated.has(row.speech)).slice(-12) : undefined;
+    ? pendingGrades(debate.id, done).slice(0, PAGE_SIZE).map(({ id, ...row }) => row) : undefined;
   const systemPrompt = [
     debate.language === "en"
       ? "Chair this discussion in English. Map the latest public positions. Give the key trade-off and one concrete next question. Keep each phrase short. Do not invent consensus."

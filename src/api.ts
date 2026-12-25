@@ -238,7 +238,7 @@ export interface DebateSummary {
 }
 
 export interface Debate {
-  studio?: { quick?: boolean; host?: boolean; scoring?: boolean; workerId?: string; workerModel?: string; audit?: boolean };
+  studio?: { maskIdentities?: boolean; quick?: boolean; host?: boolean; scoring?: boolean; workerId?: string; workerModel?: string; audit?: boolean };
   id: string;
   title: string;
   topic: string;
@@ -386,7 +386,7 @@ export const api = {
     topic: string;
     context?: string;
     maxRounds: number;
-    studio?: { quick?: boolean; host?: boolean; scoring?: boolean; workerId?: string; workerModel?: string; audit?: boolean };
+    studio?: { maskIdentities?: boolean; quick?: boolean; host?: boolean; scoring?: boolean; workerId?: string; workerModel?: string; audit?: boolean };
     anonymousMode: boolean;
     searchMode: SearchMode;
     language?: DebateLanguage;

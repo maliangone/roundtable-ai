@@ -73,7 +73,7 @@ export function computeSessionStats(debate: Debate, turns: Turn[]): SessionStats
 
   const colorMap = new Map<string, string>();
   for (const p of debate.participants) {
-    colorMap.set(`${p.providerId}::${p.model}`, p.color);
+    colorMap.set(debate.studio?.maskIdentities ? p.id : `${p.providerId}::${p.model}`, p.color);
   }
 
   const byModelMap = new Map<string, ModelUsageRow>();
@@ -91,7 +91,7 @@ export function computeSessionStats(debate: Debate, turns: Turn[]): SessionStats
     totalDurationMs += t.durationMs || 0;
 
     const cleanName = t.displayName.replace(/\s*·\s*(综合官|Synthesizer)$/, "");
-    const key = `${t.providerId || "unknown"}::${t.model || cleanName}`;
+    const key = debate.studio?.maskIdentities ? (t.participantId ?? "synthesizer") : `${t.providerId || "unknown"}::${t.model || cleanName}`;
     let row = byModelMap.get(key);
     if (!row) {
       row = {
@@ -173,7 +173,7 @@ export function computeSessionStats(debate: Debate, turns: Turn[]): SessionStats
   };
 }
 
-export function SessionStatsPanel({ stats }: { stats: SessionStats }) {
+export function SessionStatsPanel({ stats, masked }: { stats: SessionStats; masked?: boolean }) {
   const { tr } = useI18n();
   const hasAnyCost = stats.costUsd !== null;
   const hitPct = stats.cacheHitRate !== null ? Math.min(100, stats.cacheHitRate * 100) : 0;
@@ -215,7 +215,7 @@ export function SessionStatsPanel({ stats }: { stats: SessionStats }) {
             )}
           </div>
           <div className="mt-0.5 text-[10px] text-stone-400">
-            {tr(`${stats.byModel.length} 个模型`, `${stats.byModel.length} models`)}
+            {masked ? tr(`${stats.byModel.length} 个角色`, `${stats.byModel.length} roles`) : tr(`${stats.byModel.length} 个模型`, `${stats.byModel.length} models`)}
           </div>
         </div>
 
@@ -290,7 +290,7 @@ export function SessionStatsPanel({ stats }: { stats: SessionStats }) {
           <table className="w-full border-collapse text-xs">
             <thead>
               <tr className="text-[10px] font-medium uppercase tracking-wide text-stone-400">
-                <th className="py-1 pr-3 text-left">{tr("模型", "Model")}</th>
+                <th className="py-1 pr-3 text-left">{masked ? tr("角色", "Role") : tr("模型", "Model")}</th>
                 <th className="px-2 py-1 text-right">{tr("调用", "Calls")}</th>
                 <th className="px-2 py-1 text-right">{tr("输入", "Input")}</th>
                 <th className="px-2 py-1 text-right">{tr("输出", "Output")}</th>

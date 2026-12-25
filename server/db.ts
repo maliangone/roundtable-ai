@@ -502,6 +502,7 @@ export function listDebates(projectId?: string | null): DebateSummary[] {
   ) as DebateRow[];
   return rows.map((row) => {
     const participants = parseJson<ParticipantConfig[]>(row.participants_json, []);
+    const hidden = parseJson<DebateRecord["studio"]>(row.studio_json, undefined)?.maskIdentities;
     return {
       id: row.id,
       title: row.title,
@@ -512,8 +513,8 @@ export function listDebates(projectId?: string | null): DebateSummary[] {
       useProjectMemory: (row.use_project_memory ?? 1) === 1,
       participantCount: participants.length,
       participants: participants.map((p) => ({
-        displayName: p.displayName,
-        model: p.model,
+        displayName: hidden ? p.anonymousLabel : p.displayName,
+        model: hidden ? "" : p.model,
         color: p.color,
       })),
       createdAt: row.created_at,

@@ -350,7 +350,7 @@ export default function App() {
     topic: string;
     context?: string;
     maxRounds: number;
-    studio?: { quick?: boolean; host?: boolean; scoring?: boolean; workerId?: string; workerModel?: string; audit?: boolean };
+    studio?: { maskIdentities?: boolean; quick?: boolean; host?: boolean; scoring?: boolean; workerId?: string; workerModel?: string; audit?: boolean };
     anonymousMode: boolean;
     searchMode: SearchMode;
     projectId?: string | null;
@@ -415,6 +415,7 @@ export default function App() {
       context: d.context,
       maxRounds: d.maxRounds,
       anonymousMode: d.anonymousMode,
+      maskIdentities: d.studio?.maskIdentities,
       searchMode: d.searchMode,
       projectId: d.projectId,
       useProjectMemory: d.useProjectMemory,
@@ -461,8 +462,8 @@ export default function App() {
     } catch (err) {
       showToast(
         tr(
-          `总结启动失败：${err instanceof Error ? err.message : String(err)}`,
-          `Failed to start synthesis: ${err instanceof Error ? err.message : String(err)}`
+          activeDebate?.studio?.maskIdentities ? "总结启动失败，匿名展示已隐藏详情。" : `总结启动失败：${err instanceof Error ? err.message : String(err)}`,
+          activeDebate?.studio?.maskIdentities ? "Failed to start synthesis. Details hidden." : `Failed to start synthesis: ${err instanceof Error ? err.message : String(err)}`
         )
       );
     }
@@ -586,7 +587,7 @@ export default function App() {
         projects={projects}
         activeProjectId={activeProjectId}
         activeId={activeDebateId}
-        discovery={discovery}
+        discovery={activeDebateId && (!isMatchedDebate || activeDebate?.studio?.maskIdentities) ? null : discovery}
         providers={providers}
         onSelectProject={(id) => {
           setActiveProjectId(id);

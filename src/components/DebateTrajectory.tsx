@@ -98,7 +98,7 @@ export function DebateTrajectory({
                       style={{ backgroundColor: p.color }}
                     />
                     <span className="font-medium text-stone-800">{p.displayName}</span>
-                    {debate.anonymousMode && (
+                    {debate.anonymousMode && !debate.studio?.maskIdentities && (
                       <span className="rounded bg-stone-100 px-1 py-0.5 text-[10px] text-stone-500">
                         {p.anonymousLabel}
                       </span>

@@ -39,6 +39,8 @@ interface SidebarProps {
 function StatusBadge({ status }: { status: DebateStatus }) {
   const { tr } = useI18n();
   switch (status) {
+    case "waiting_user":
+      return <span className="rounded-full bg-sky-50 px-1.5 py-0.5 text-[10px] text-sky-800">{tr("已暂停", "Paused")}</span>;
     case "consensus":
       return (
         <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">

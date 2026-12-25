@@ -24,6 +24,7 @@ export interface DebateDraft {
   context?: string;
   maxRounds?: number;
   anonymousMode?: boolean;
+  maskIdentities?: boolean;
   searchMode?: SearchMode;
   projectId?: string | null;
   useProjectMemory?: boolean;
@@ -94,7 +95,7 @@ interface NewDebateProps {
     topic: string;
     context?: string;
     maxRounds: number;
-    studio?: { quick?: boolean; host?: boolean; scoring?: boolean; workerId?: string; workerModel?: string; audit?: boolean };
+    studio?: { maskIdentities?: boolean; quick?: boolean; host?: boolean; scoring?: boolean; workerId?: string; workerModel?: string; audit?: boolean };
     anonymousMode: boolean;
     searchMode: SearchMode;
     projectId?: string | null;
@@ -150,6 +151,7 @@ export function NewDebateComposer({
   const [maxRounds, setMaxRounds] = useState(
     Math.min(Math.max(initialDraft?.maxRounds ?? settings?.defaultMaxRounds ?? 3, 2), 6)
   );
+  const [maskIdentities, setMaskIdentities] = useState(initialDraft?.maskIdentities ?? false);
   const [anonymousMode, setAnonymousMode] = useState(
     initialDraft?.anonymousMode ?? settings?.defaultAnonymousMode ?? true
   );
@@ -187,6 +189,7 @@ export function NewDebateComposer({
     setProjectId(initialDraft.projectId ?? "");
     if (initialDraft.useProjectMemory !== undefined) setUseProjectMemory(initialDraft.useProjectMemory);
     if (initialDraft.maxRounds) setMaxRounds(Math.min(Math.max(initialDraft.maxRounds, 2), 6));
+    setMaskIdentities(initialDraft.maskIdentities ?? false);
     if (initialDraft.anonymousMode !== undefined) setAnonymousMode(initialDraft.anonymousMode);
     if (initialDraft.searchMode) setSearchMode(initialDraft.searchMode);
     setCustomSynthKey(
@@ -372,8 +375,8 @@ export function NewDebateComposer({
         topic: topic.trim(),
         context: context.trim() || undefined,
         maxRounds,
-        studio: { quick, host, scoring: scoring && (!quick || host), workerId, audit },
-        anonymousMode,
+        studio: { maskIdentities, quick, host, scoring: scoring && (!quick || host), workerId, audit },
+        anonymousMode: maskIdentities || anonymousMode,
         searchMode,
         projectId: projectId || null,
         useProjectMemory: projectId ? useProjectMemory : false,
@@ -637,7 +640,7 @@ export function NewDebateComposer({
               <div className="grid gap-2 rounded-xl border border-stone-200 p-3 text-xs text-stone-700">
                 <label><input type="checkbox" checked={host} onChange={e => setHost(e.target.checked)} /> {quick ? tr("总结模型兼任主持，第 5 次发言后梳理共同点和分歧", "Use judge as chair after five replies") : tr("总结模型兼任主持，每轮额外调用一次，更新观点图并追问", "Use judge as host. One extra call per round for the map and follow-up.")}</label>
                 {scoring && (!quick || host) && <p className="text-stone-500">{quick
-                  ? tr("每席每段最多 " + Math.ceil(6 / Math.max(2, selected.length)) + " 次，每次 200 字。手动总结时如有待评发言，主持再补评一次。", "Up to " + Math.ceil(6 / Math.max(2, selected.length)) + " replies per seat, 200 characters each. Summarizing adds one chair call for pending ratings.")
+                  ? tr("每席每段最多 " + Math.ceil(6 / Math.max(2, selected.length)) + " 次，每次 200 字。手动总结时主持按需补评，每次最多 12 条。", "Up to " + Math.ceil(6 / Math.max(2, selected.length)) + " replies per seat, 200 characters each. Summarizing grades pending speeches in batches of 12.")
                   : tr("每席每轮一次，计分时每次最多 800 字。按平均积分评选最佳辩手。", "One turn per seat per round. Scored speeches are capped at 800 characters. Highest average earns best debater.")}</p>}
                 <label><input type="checkbox" checked={scoring && (!quick || host)} disabled={quick && !host}
                   onChange={e => setScoring(e.target.checked)} /> {quick
@@ -704,13 +707,21 @@ export function NewDebateComposer({
                   <label className="flex items-center gap-2 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs text-stone-700 cursor-pointer">
                     <input
                       type="checkbox"
-                      checked={anonymousMode}
+                      checked={maskIdentities || anonymousMode} disabled={maskIdentities}
                       onChange={(e) => setAnonymousMode(e.target.checked)}
                       className="h-3.5 w-3.5 accent-stone-900"
                     />
                     <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-                    {tr("匿名互评", "Anonymous")}
+                    {tr("匿名互评", "Anonymous reviews")}
                   </label>
+                  <label className="mt-1 flex items-center gap-2 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs">
+                    <input type="checkbox" checked={maskIdentities} onChange={e => setMaskIdentities(e.target.checked)} />
+                    <Brand source={{}} hidden size={20}/>{tr("匿名展示", "Hide identities")}
+                  </label>
+                  {maskIdentities && <small className="text-stone-500">{tr(
+                    "讨论页和导出隐藏模型标识。正文、配置和本地记录仍可能透露身份。",
+                    "Hides model labels in the discussion and export. Text, settings and local records may reveal identities."
+                  )}</small>}
                 </div>
               </div>
 
@@ -896,7 +907,7 @@ export function NewDebateComposer({
               </button>
               <span className="text-[11px] text-stone-500">
                 {quick ? tr("最多 6 次发言后暂停", "Pause after up to 6 replies") : tr(`${maxRounds} 轮`, `${maxRounds}R`)} · {searchLabel}
-                {anonymousMode ? ` · ${tr("匿名", "Anon")}` : ""}
+                {maskIdentities ? tr(" · 匿名展示", " · Hidden") : anonymousMode ? ` · ${tr("匿名", "Anon")}` : ""}
               </span>
               {selectedProject && (
                 <span className="rounded-md border border-emerald-200 bg-emerald-50/70 px-2 py-0.5 text-[11px] text-emerald-800">

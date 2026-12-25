@@ -1,4 +1,4 @@
-import { Brand } from "./Identity.tsx";
+import { Avatar, Brand } from "./Identity.tsx";
 import { leaders, scoreTable, points } from "../../shared/credits.ts";
 import type { api, Debate, Turn } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
@@ -10,13 +10,14 @@ export function Credits({ debate, turns, calls, jump }: {
   const { tr, isEn } = useI18n();
   const categories = isEn ? ["Evidence", "Logic", "Relevance", "Actionability", "Insight"] : ["证据", "逻辑", "切题", "可执行", "启发性"];
   const rows = scoreTable(debate, turns, calls);
+  const hidden = debate.studio?.maskIdentities;
   const winners = leaders(rows);
   const final = ["consensus", "deadlock"].includes(debate.status);
   return <>
     <div className="flex flex-wrap items-center gap-2 rounded-xl bg-amber-50 px-3 py-2 text-amber-900">
       <strong>{final ? tr("🏆 最佳辩手", "🏆 Best debater") : tr("积分领先", "Leading")}</strong>
       {winners.length ? winners.map(r => <span key={r.p.id}>
-        <Brand source={r.p} /> {r.seat} · {r.p.displayName} · {r.average}%</span>)
+        {hidden ? <Avatar label={r.seat} size={24}/> : <Brand source={r.p} />} {hidden ? r.p.anonymousLabel : r.seat + " · " + r.p.displayName} · {r.average}%</span>)
         : tr("评分未齐，暂不评选", "Waiting for comparable ratings")}
       {winners.length > 1 && tr("并列", "Tie")}
     </div>
@@ -30,7 +31,7 @@ export function Credits({ debate, turns, calls, jump }: {
     )}</p>
     {rows.map(({ p, seat, entries, average, count }) => <details key={p.id} className="border-t border-stone-100 py-2">
       <summary className="cursor-pointer">
-        <Brand source={p} /> <span className="font-medium">{seat} · {p.displayName}</span> · {count}/{entries.length} {tr("条已评", "rated")}
+        {hidden ? <Avatar label={seat} size={24}/> : <Brand source={p} />} <span className="font-medium">{hidden ? p.anonymousLabel : seat + " · " + p.displayName}</span> · {count}/{entries.length} {tr("条已评", "rated")}
         <strong className="float-right">{average === null ? "—" : average + "%"}</strong>
         <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-stone-100">
           <div className="h-full rounded-full" style={{ backgroundColor: p.color, width: (average ?? 0) + "%" }} />

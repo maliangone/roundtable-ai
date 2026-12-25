@@ -52,24 +52,35 @@ export interface ChairCall {
   result: string | null;
 }
 
+// Bind numeric labels against the original snapshot, never against a reordered retry.
+export function chairGrades(turns: ScoreTurn[], calls: ChairCall[]) {
+  const speeches = turns.filter(t => t.status === "done" && t.participantId && t.roundType !== "synthesis");
+  const byId = new Map(speeches.map(t => [t.id, t]));
+  const chairs = new Map<string, Rating>();
+  for (const c of calls) {
+    if (c.kind !== "host" || !c.result) continue;
+    try {
+      const report = JSON.parse(c.result);
+      for (const r of ratings(report.ratings, true)) {
+        const key = r.speech ?? r.seat;
+        const saved = report.targets?.[key];
+        // Compatibility with reports written before durable rating targets.
+        const target = report.targets ? byId.get(saved) : r.speech ? speeches[r.speech - 1] :
+          speeches.findLast(t => t.roundNumber === c.roundNumber && t.anonymousLabel?.slice(-1) === r.seat);
+        if (target && target.anonymousLabel?.slice(-1) === r.seat && !chairs.has(target.id)) chairs.set(target.id, r);
+      }
+    } catch { /* Ignore unstructured legacy notes. */ }
+  }
+  return chairs;
+}
+
 export function scoreTable(
   debate: { participants: { id: string; displayName: string; anonymousLabel: string; model: string; color: string }[];
     currentRound: number; studio?: { host?: boolean } },
   turns: ScoreTurn[], calls: ChairCall[]
 ) {
   const speeches = turns.filter(t => t.status === "done" && t.participantId && t.roundType !== "synthesis");
-  const chairs = new Map<string, ReturnType<typeof ratings>[number]>();
-  for (const c of calls) {
-    if (c.kind !== "host") continue;
-    const index = speeches.findIndex(t => t.id === c.turnId);
-    if (index < 0 || !c.result) continue;
-    try {
-      for (const r of ratings(JSON.parse(c.result).ratings, true)) {
-        const target = r.speech ? speeches[r.speech - 1] : speeches.slice(0, index + 1).findLast(t => t.roundNumber === c.roundNumber && t.anonymousLabel?.slice(-1) === r.seat);
-        if (target && target.anonymousLabel?.slice(-1) === r.seat && !chairs.has(target.id)) chairs.set(target.id, r);
-      }
-    } catch { /* No rating for malformed notes */ }
-  }
+  const chairs = chairGrades(turns, calls);
   const rows = debate.participants.map(p => {
     const seat = p.anonymousLabel.slice(-1);
     const entries = speeches.filter(t => t.participantId === p.id).map(t => {

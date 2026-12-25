@@ -113,6 +113,7 @@ const createDebateSchema = z.object({
   topic: z.string().min(2, "请输入讨论议题").max(4000),
   context: z.string().max(16000).optional(),
   studio: z.object({
+    maskIdentities: z.boolean().optional(),
     quick: z.boolean().optional(),
     scoring: z.boolean().optional(),
     host: z.boolean().optional(),
@@ -854,6 +855,7 @@ export function createApp(opts?: {
     const turns = listTurnsByDebate(debate.id);
 
     const isEn = debate.language === "en";
+    const hidden = debate.studio?.maskIdentities;
     const lines: string[] = [];
     lines.push(`# ${debate.title}`);
     lines.push("");
@@ -863,7 +865,7 @@ export function createApp(opts?: {
       `- **${isEn ? "Participants" : "参会模型"}**: ${debate.participants
         .map(
           (p) =>
-            `${p.displayName} (${p.model})${
+            hidden ? p.anonymousLabel : `${p.displayName} (${p.model})${
               p.reasoningEffort ? ` [${isEn ? "Reasoning" : "推理"}: ${p.reasoningEffort}]` : ""
             }${p.roleHint ? ` [${p.roleHint}]` : ""}`
         )
@@ -883,10 +885,10 @@ export function createApp(opts?: {
       const rows = scoreTable(debate, turns, listCalls(debate.id, true) as ChairCall[]);
       const best = leaders(rows);
       lines.push("", isEn ? "## Best debater" : "## 最佳辩手",
-        best.length ? best.map(r => r.seat + " · " + r.p.displayName + " · " + r.average + "%").join(" / ")
+        best.length ? best.map(r => (hidden ? r.p.anonymousLabel : r.seat + " · " + r.p.displayName) + " · " + r.average + "%").join(" / ")
           : isEn ? "Insufficient ratings" : "评分未齐，暂不评选", "");
       for (const r of rows) {
-        lines.push(`- ${r.seat} · ${r.p.displayName} · ${r.average === null ? "—" : r.average + "%"} (${r.count}/${r.entries.length})`);
+        lines.push(`- ${hidden ? r.p.anonymousLabel : r.seat + " · " + r.p.displayName} · ${r.average === null ? "—" : r.average + "%"} (${r.count}/${r.entries.length})`);
       }
       lines.push("");
     }
@@ -1026,7 +1028,7 @@ export function createApp(opts?: {
             ? `${isEn ? "Proposal" : "独立提案"}${searchTag}`
             : `${stanceLabel(turn.stance?.status)}${searchTag}`;
         });
-        lines.push(`| ${p.displayName} (${p.model}) | ${cells.join(" | ")} |`);
+        lines.push(`| ${hidden ? p.anonymousLabel : p.displayName + " (" + p.model + ")"} | ${cells.join(" | ")} |`);
       }
       lines.push("");
     }
@@ -1059,13 +1061,13 @@ export function createApp(opts?: {
         lines.push("");
         continue;
       }
-      const label = t.anonymousLabel
+      const label = hidden ? t.anonymousLabel ?? "—" : t.anonymousLabel
         ? `${t.displayName} (${t.model}) · ${t.anonymousLabel}`
         : `${t.displayName} (${t.model})`;
       lines.push(`#### ${label}`);
       lines.push("");
       if (t.status === "error") {
-        lines.push(`*${isEn ? "Error" : "错误"}: ${t.errorMessage || (isEn ? "Unknown error" : "未知错误")}*`);
+        lines.push(`*${isEn ? "Error" : "错误"}: ${(!hidden && t.errorMessage) || (isEn ? "Unknown error" : "未知错误")}*`);
       } else {
         lines.push(t.content);
       }

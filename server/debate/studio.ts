@@ -2,7 +2,7 @@ import type { Registry } from "./registry.ts";
 import { readMap } from "../../shared/map.ts";
 import { workerPrompts, type Job } from "./worker.ts";
 import { mergeTurnUsage } from "../providers/adapters/types.ts";
-import { getDb } from "../db.ts";
+import { getDb, listTurnsByDebate, updateTurn } from "../db.ts";
 import type { DebateRecord, ModelRunResult, ModelRunInput, ModelRunner, ProviderRecord, TurnRecord } from "../types.ts";
 
 // Budget for model prose only. Never truncate human constraints or overwrite the transcript.
@@ -42,8 +42,41 @@ export function callDetail(id: string, callId: number) {
   return getDb().query("SELECT prompts, result FROM studio_calls WHERE debate_id=? AND id=?").get(id, callId);
 }
 
-export function hasChairReport(id: string, turnId: string) {
-  return !!getDb().query("SELECT 1 FROM studio_calls WHERE debate_id=? AND turn_id=? AND kind='host' AND result IS NOT NULL").get(id, turnId);
+// Resolve the model's snapshot-local labels to database IDs before saving.
+function bindTargets(rows: { seat: string; speech?: number }[], turns: TurnRecord[], round: number) {
+  const done = turns.filter(t => t.status === "done" && t.participantId && t.roundType !== "synthesis");
+  const targets: Record<string, string> = {};
+  for (const row of rows) {
+    const t = row.speech ? done[row.speech - 1] :
+      done.findLast(t => t.roundNumber === round && t.anonymousLabel?.slice(-1) === row.seat);
+    if (t && t.anonymousLabel?.slice(-1) === row.seat) targets[row.speech ?? row.seat] = t.id;
+  }
+  return targets;
+}
+
+export function invalidateGrades(target: TurnRecord) {
+  const db = getDb();
+  const turns = listTurnsByDebate(target.debateId);
+  const reports = db.query("SELECT id, round_number AS round, result FROM studio_calls WHERE debate_id=? AND kind='host' AND result IS NOT NULL")
+    .all(target.debateId) as { id: number; round: number; result: string }[];
+  for (const report of reports) {
+    if (report.round < target.roundNumber) continue;
+    let data;
+    try { data = JSON.parse(report.result); } catch { data = null; }
+    if (Array.isArray(data?.ratings)) {
+      const targets = data.targets ?? bindTargets(data.ratings, turns, report.round);
+      data.ratings = data.ratings.filter((r: { speech?: number; seat: string }) =>
+        targets[r.speech ?? r.seat] !== target.id);
+      // Other ballots remain valid, but do not redistribute an obsolete map.
+      data = { ...data, stale: true, targets };
+    } else data = null;
+    db.query("UPDATE studio_calls SET result=? WHERE id=?").run(data ? JSON.stringify(data) : null, report.id);
+  }
+  for (const t of turns) {
+    if (t.roundNumber !== target.roundNumber + 1 || !t.stance?.reviews) continue;
+    const reviews = t.stance.reviews.filter(r => r.seat !== target.anonymousLabel?.slice(-1));
+    if (reviews.length !== t.stance.reviews.length) updateTurn(t.id, { stance: { ...t.stance, reviews } });
+  }
 }
 
 export function agenda(id: string, round: number, turnId: string, quick = false) {
@@ -57,6 +90,7 @@ export function agenda(id: string, round: number, turnId: string, quick = false)
     }
     try {
       const map = JSON.parse(result);
+      if (map.stale) continue;
       if (quick && map.points) return JSON.stringify({ common: map.common, open: map.open, question: map.question });
       if (typeof map.question === "string") return map.question.slice(0, 140);
     } catch { /* ignore malformed legacy notes */ }
@@ -104,7 +138,7 @@ export function studioRunner(run: ModelRunner, debate: DebateRecord, round: numb
         });
       }
       const plain = result.text.trim();
-      saved = map ? JSON.stringify(map) : /^[{`]/.test(plain) ? null : plain.slice(0, 240);
+      saved = map ? JSON.stringify({ ...map, stale: false, targets: bindTargets(map.ratings, listTurnsByDebate(debate.id), round) }) : /^[{`]/.test(plain) ? null : plain.slice(0, 240);
     }
     db.query("UPDATE studio_calls SET result=?, usage=? WHERE id=? AND debate_id=?")
       .run(saved, JSON.stringify(result.usage ?? null), lastInsertRowid, debate.id);

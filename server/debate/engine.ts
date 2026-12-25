@@ -20,6 +20,7 @@ import {
 } from "../types.ts";
 import {
   createDebate,
+  getDb,
   getDebateById,
   getProviderById,
   getSettings,
@@ -30,9 +31,9 @@ import {
   updateDebate,
   updateTurn,
 } from "../db.ts";
-import { chairPrompts } from "./chair.ts";
+import { chairPrompts, pendingGrades, PAGE_SIZE } from "./chair.ts";
 import { helpers } from "../../shared/helpers.ts";
-import { agenda, hasChairReport, withWorker, studioRunner, type JobCache } from "./studio.ts";
+import { agenda, invalidateGrades, withWorker, studioRunner, type JobCache } from "./studio.ts";
 import { defaultModelRunner } from "../providers/adapters/index.ts";
 import {
   applyDebateToProjectMemory,
@@ -82,7 +83,7 @@ export interface CreateDebateInput {
   topic: string;
   context?: string;
   maxRounds?: number;
-  studio?: { quick?: boolean; host?: boolean; scoring?: boolean; workerId?: string; workerModel?: string; audit?: boolean };
+  studio?: { maskIdentities?: boolean; quick?: boolean; host?: boolean; scoring?: boolean; workerId?: string; workerModel?: string; audit?: boolean };
   anonymousMode?: boolean;
   searchMode?: SearchMode;
   language?: DebateLanguage;
@@ -173,6 +174,11 @@ export class DebateManager {
   private emit(debateId: string, type: string, data: Record<string, unknown> = {}) {
     const state = this.active.get(debateId);
     if (!state || state.subscribers.size === 0) return;
+    if (type === "debate_error" || type === "project_memory_error") {
+      const d = getDebateById(debateId);
+      if (d?.studio?.maskIdentities) data = { message: d.language === "en"
+        ? "Request failed. Details hidden in anonymous view." : "请求失败，匿名展示已隐藏错误详情。" };
+    }
     const payload: SsePayload = {
       type,
       debateId,
@@ -291,7 +297,7 @@ export class DebateManager {
       maxRounds,
       studio: { ...input.studio, workerId: selection === "off" ? undefined : selection },
       currentRound: 0,
-      anonymousMode: input.anonymousMode ?? true,
+      anonymousMode: input.studio?.maskIdentities || (input.anonymousMode ?? true),
       searchMode: input.searchMode ?? "auto",
       language: lang,
       projectId: input.projectId || null,
@@ -437,6 +443,9 @@ export class DebateManager {
     const prevController = state.controller;
     state.controller = new AbortController();
     prevController.abort(new Error("已被强制总结取代"));
+    state.jobs = undefined;
+    state.registry = undefined;
+    state.chatToken = undefined;
 
     updateDebate(debateId, { status: "running" });
 
@@ -467,19 +476,23 @@ export class DebateManager {
     const token = ++state.runToken;
     state.controller = new AbortController();
     const prevStatus = debate.status;
-
-    updateTurn(target.id, {
-      content: "",
-      rawContent: "",
-      stance: null,
-      toolEvents: [],
-      citations: [],
-      status: "streaming",
-      errorMessage: null,
-      durationMs: 0,
-      usage: null,
-    });
-    updateDebate(debateId, { status: "running" });
+    state.jobs = new Map();
+    state.registry = new Registry(!!debate.studio?.quick);
+    getDb().transaction(() => {
+      if (debate.studio?.scoring || debate.studio?.host) invalidateGrades(target);
+      updateTurn(target.id, {
+        content: "",
+        rawContent: "",
+        stance: null,
+        toolEvents: [],
+        citations: [],
+        status: "streaming",
+        errorMessage: null,
+        durationMs: 0,
+        usage: null,
+      });
+      updateDebate(debateId, { status: "running" });
+    })();
 
     const resetTurn: TurnRecord = {
       ...target,
@@ -566,6 +579,9 @@ export class DebateManager {
     if (state) {
       state.runToken++;
       state.controller.abort(new Error("用户已取消讨论"));
+      state.jobs = undefined;
+      state.registry = undefined;
+      state.chatToken = undefined;
       state.runningPromise = null;
     }
     this.finalizeStreamingTurns(debateId, "已取消");
@@ -596,9 +612,15 @@ export class DebateManager {
       const evalRes = evaluateConsensus(debate.studio?.quick ? [] : lastRoundStances, debate.participants.length);
       if (debate.studio?.quick && debate.studio.host && debate.studio.scoring) {
         const last = allTurns.findLast(t => t.participantId && t.status === "done" && t.roundType !== "synthesis");
-        if (last && !hasChairReport(debate.id, last.id)) {
+        let remaining = pendingGrades(debate.id, allTurns).length;
+        const pages = Math.ceil(remaining / PAGE_SIZE);
+        // Never loop indefinitely if a chair refuses to grade or returns invalid JSON.
+        for (let page = 0; last && remaining > 0 && page < pages; page++) {
           await this.chairRound(debate, last.roundNumber, signal, token);
           if (signal.aborted || state.runToken !== token) return;
+          const left = pendingGrades(debate.id, allTurns).length;
+          if (left >= remaining) break;
+          remaining = left;
         }
       }
       await this.executeSynthesis(debate, allTurns, evalRes.reached, evalRes.openDisagreements, signal, token);
