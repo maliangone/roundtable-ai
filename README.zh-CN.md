@@ -1,5 +1,10 @@
 # Roundtable AI
 
+![Version](https://img.shields.io/badge/version-v0.1.0-amber) ![Status](https://img.shields.io/badge/status-early%20development-orange) ![License](https://img.shields.io/badge/license-MIT-blue)
+
+> [!NOTE]
+> **早期开发阶段（`v0.1.0`）**：本项目目前尚未成熟，正处于积极迭代完善中。功能形态、界面交互与本地数据结构仍可能持续调整，欢迎试用与反馈！
+
 本地多模型 AI 圆桌辩论工具：**结构化盲答 → 匿名交叉质询 → 自主联网核验 → 诚实共识输出**。
 
 [English](README.md) · [简体中文](README.zh-CN.md)
@@ -7,7 +12,7 @@
 
 ---
 
-把 **2–10 个席位**（Claude Code、Codex / ChatGPT、Antigravity CLI `agy`、Magpie / Ollama / LM Studio，或任意 OpenAI / Anthropic / Gemini 兼容 API）拉进同一个本地讨论组。全部数据存储在本地 SQLite，无云端上报。
+把 **2–10 个席位**（Claude Code、Codex / ChatGPT、Antigravity CLI `agy`、Magpie / Ollama / LM Studio，或任意 OpenAI / Anthropic / Gemini 兼容 API）拉进同一个本地讨论组。支持**普通辩论**（盲答 → 匿名交叉质询 → 联网核验 → 共识输出）与**快聊模式**（限额接龙 + 主持**实时观点图** + 发言评分与**最佳辩手**）。全部数据存储在本地 SQLite，无云端上报。
 
 参考 [yetone/magpie](https://github.com/yetone/magpie) 的多协议接入与本机订阅复用思路，使用 **Bun + Hono + SQLite (`bun:sqlite`) + React 19 + Vite + Tailwind CSS v4** 构建。
 
@@ -18,8 +23,13 @@
 
 ![Roundtable AI 辩论视图](docs/screenshots/debate-view.png)
 
-### 发起讨论 · 极简默认界面与可折叠高级设置
-> 默认只展示议题、4 个快速模板与精简参会模型行（2–10 席位、输入实时搜索、独立 Reasoning 档位与一键「左右互搏」）；背景约束、项目绑定、轮数、联网策略、角色视角与总结官选择全部收纳进 **高级设置** 抽屉。
+### 快聊模式 · 实时观点图与最佳辩手
+> 主持自动按主题归组各席最新公开观点、标注支持/质疑连线并给出下一问（可一键填入输入框）；按五维评分（同行中位数 70% + 主持 30%）评选**最佳辩手**。
+
+![Roundtable AI 实时观点图与最佳辩手](docs/screenshots/live-map.png)
+
+### 发起讨论 · 普通辩论与快聊模式
+> 默认展示议题、4 个快速模板、2–10 席位（本地品牌图标 + 机器人席位头像、输入实时搜索、独立 Reasoning 档位、一键「左右互搏」与「切换到快聊」）；背景约束、项目绑定、匿名展示、主持、评分、共享小兵与上下文审计全部收纳进 **高级设置** 抽屉。
 
 ![Roundtable AI 发起讨论](docs/screenshots/composer.png)
 
@@ -56,6 +66,17 @@
 - **Session 调用、Token、缓存命中率与费用统计**
   - 全链路采集全部本地 CLI（Claude Code、Codex、Antigravity CLI、Gemini CLI）与 HTTP API（OpenAI Chat/Responses、Anthropic、Gemini）的调用次数、输入/输出 Token、缓存读写、推理 Token 与实报费用。
   - 已统一归一化 Anthropic 与 OpenAI/Gemini 输入口径，保证缓存命中率可比准确；支持常驻统计胶囊、分模型明细表及 Markdown 导出汇总。
+- **快聊模式、主持观点图与最佳辩手评分**
+  - 限额顺序**快聊**（每段最多 6 次发言尝试、正文 ≤200 字，支持 `@席位` 实时插话、提前暂停与手动继续，不伪造用户消息）。
+  - 可选主持模式按主题生成**实时观点图**（支持/质疑连线、点击跳回原文、一键填入追问），普通讨论默认折叠不遮挡顶部结论。
+  - 五维评分（证据、逻辑、切题、可执行、主观启发性各 20%；同行中位数 70% + 主持 30%），页面与 Markdown 导出共享同一计算，缺评暂缓、同分并列（详见 [docs/studio.md](docs/studio.md)）。
+- **共享按需小兵与受控上下文**
+  - 可选通过 `HELPER:search / compute / review` 将搜索、计算、独立复核委派给本机 CLI（支持固定一家或 `Codex → Claude Code → Agy` 自动回退），同轮去重并支持按编号复用公开任务目录（`HELPER:reuse` / `HELPER:wait`）。
+  - 确定性上下文压缩、保持提示词前缀稳定以提升缓存命中率，支持按需开启明文提示词审计。
+- **匿名展示、本地品牌图标、手机适配与朗读**
+  - **匿名展示**自动开启匿名互评，并在讨论页、`/calls` 接口与 Markdown 导出中隐藏模型身份、品牌与原始错误详情。
+  - 内置 17 个本地品牌 SVG（`public/brands/`，无外网请求）、4 个默认回退图标（`unknown / anonymous / local / custom`）与 10 个原创机器人席位头像。
+  - 适配手机窄屏布局，支持浏览器原生语音合成**朗读**。
 - **版本化总结与导出**
   - 可指定任意已启用模型（不限于参会者）生成多版本报告（`v1`, `v2`, …），支持导出含演进轨迹表的 Markdown。
 
@@ -87,7 +108,7 @@ bun run start
 
 ```bash
 bun run typecheck   # TypeScript 类型检查
-bun test            # 单元与集成测试（13 个文件，80 项通过）
+bun test            # 单元与集成测试（14 个文件，112 项通过）
 bun run build       # 构建前端产物到 dist/
 ```
 
@@ -101,4 +122,4 @@ bun run build       # 构建前端产物到 dist/
 
 ## 许可证
 
-本项目基于 [MIT License](LICENSE) 开源。
+本项目基于 [MIT License](LICENSE) 开源。内置品牌 SVG 图标来自 [Lobe Icons](https://github.com/lobehub/lobe-icons)，遵循 [public/brands/LICENSE.txt](public/brands/LICENSE.txt)。

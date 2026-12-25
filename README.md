@@ -1,5 +1,10 @@
 # Roundtable AI
 
+![Version](https://img.shields.io/badge/version-v0.1.0-amber) ![Status](https://img.shields.io/badge/status-early%20development-orange) ![License](https://img.shields.io/badge/license-MIT-blue)
+
+> [!NOTE]
+> **Early Development (`v0.1.0`)**: Roundtable AI is still in active early development and is not yet mature. Features, UI workflows, and local storage schemas are evolving rapidly—feedback and PRs are welcome!
+
 Local multi-model AI roundtable for **structured debate, web-grounded cross-examination, and honest consensus synthesis**.
 
 [English](README.md) · [简体中文](README.zh-CN.md)
@@ -7,7 +12,7 @@ Local multi-model AI roundtable for **structured debate, web-grounded cross-exam
 
 ---
 
-Bring **2–10 seats** across Claude Code, Codex / ChatGPT, Antigravity CLI (`agy`), local gateways (Magpie / Ollama / LM Studio), or any OpenAI / Anthropic / Gemini-compatible API into one local studio. Every seat runs **Round 1 Blind Opening → Round 2+ Anonymous Cross-Examination → Live Web Verification → Synthesis Report**.
+Bring **2–10 seats** across Claude Code, Codex / ChatGPT, Antigravity CLI (`agy`), local gateways (Magpie / Ollama / LM Studio), or any OpenAI / Anthropic / Gemini-compatible API into one local studio. Choose **Standard Debate** (**Blind Opening → Anonymous Cross-Examination → Web Verification → Consensus Synthesis**) or **Quick Chat** (bounded sequential replies with a live **Chair Viewpoint Map**, **Speech Credits**, and **Best Debater** awards).
 
 Inspired by [yetone/magpie](https://github.com/yetone/magpie)'s multi-protocol provider design and local subscription reuse. Built with **Bun + Hono + SQLite (`bun:sqlite`) + React 19 + Vite + Tailwind CSS v4** — local-first, zero cloud telemetry.
 
@@ -18,8 +23,13 @@ Inspired by [yetone/magpie](https://github.com/yetone/magpie)'s multi-protocol p
 
 ![Roundtable AI Debate View](docs/screenshots/debate-view.png)
 
-### New Debate Composer · Minimal Defaults & Collapsible Advanced Settings
-> Start a debate in seconds with 2–10 seats, searchable models (e.g. `5.5` matches `claude-opus-5-5`, or any custom model ID), per-seat Reasoning Effort, and 1-click **Self-Debate**. Constraints, project memory, search mode, rounds, roles, and judge override live neatly inside **Advanced**.
+### Quick Chat, Live Discussion Map & Best Debater
+> Optional Chair mode maps every seat's latest public position by theme with support/challenge links, follow-up question insertion, 5-criterion speech credits (70% peer median + 30% chair), and tie-aware **Best Debater** awards.
+
+![Roundtable AI Live Discussion Map and Best Debater](docs/screenshots/live-map.png)
+
+### New Debate Composer · Standard & Quick Chat Modes
+> Start in seconds with 2–10 seats, local brand icons & robot seat avatars, searchable models (e.g. `5.5` matches `claude-opus-5-5`, or any custom model ID), per-seat Reasoning Effort, **Self-Debate**, and 1-click **Switch to chat**. Constraints, project memory, search mode, Anonymous Display, Chair, Scoring, Shared Helper, and Context Audit live neatly inside **Advanced**.
 
 ![Roundtable AI New Debate Composer](docs/screenshots/composer.png)
 
@@ -60,6 +70,17 @@ Inspired by [yetone/magpie](https://github.com/yetone/magpie)'s multi-protocol p
 - **Session Usage, Token & Cache Hit Rate Analytics**
   - Captures API calls, input/output tokens, cache read/write tokens, reasoning/thinking tokens, and reported USD cost across local CLIs (Claude Code, Codex, Antigravity CLI, Gemini CLI) and HTTP APIs (OpenAI Chat/Responses, Anthropic, Gemini).
   - Normalizes Anthropic vs. OpenAI/Gemini input-token accounting so **cache hit rate** (`cached / total input`) is consistent across providers, with a live summary pill, expandable KPI & per-model breakdown panel, and Markdown export stats.
+- **Quick Chat, Chair Viewpoint Map & Best Debater Scoring**
+  - Bounded sequential **Quick Chat** (up to 6 turns & ≤200 chars per reply, live `@seat` interjections, pause/continue without fake user turns).
+  - Optional round-by-round **Chair Viewpoint Map** grouping positions by theme with support/challenge links, jump-to-speech, and one-click follow-up prompt insertion.
+  - 5-dimension rubric scoring (evidence, logic, relevance, actionability, insight; 70% peer median + 30% chair) with tie-aware **Best Debater** awards shown in UI and Markdown export (see [docs/studio.md](docs/studio.md)).
+- **Shared On-Demand Helpers & Bounded Context**
+  - Optional `HELPER:search / compute / review` delegation across local CLIs (pinned provider or auto fallback `Codex → Claude Code → Agy`), same-round deduplication, and title-only task directory (`HELPER:reuse` / `HELPER:wait`).
+  - Deterministic context compaction, stable prompt prefixes for better cache efficiency, and opt-in plaintext prompt audit (collapsed & guarded when Anonymous Display is enabled).
+- **Anonymous Display, Local Brand Icons, Mobile & Read Aloud**
+  - **Hide Identities** (Anonymous Display) masks brand, model name, raw errors, and call details across the UI, `/calls` API, and Markdown export while auto-enabling anonymous reviews.
+  - 17 bundled local brand SVGs (`public/brands/`, zero external requests), 4 fallback icons (`unknown`, `anonymous`, `local`, `custom`), and 10 original robot seat avatars.
+  - Responsive phone layout and built-in browser **Read Aloud** speech synthesis.
 - **Versioned Synthesis & Export**
   - Re-synthesize any debate with **any** enabled model (not limited to participants) while keeping versioned history (`v1`, `v2`, …), and export the full transcript + trajectory matrix as Markdown.
 
@@ -91,7 +112,7 @@ bun run start
 
 ```bash
 bun run typecheck   # TypeScript strict check
-bun test            # Unit & integration tests (80 tests across 13 files)
+bun test            # Unit & integration tests (112 tests across 14 files)
 bun run build       # Build frontend bundle into dist/
 ```
 
@@ -106,4 +127,4 @@ bun run build       # Build frontend bundle into dist/
 
 ## License
 
-Licensed under the [MIT License](LICENSE).
+Licensed under the [MIT License](LICENSE). Bundled brand icons from [Lobe Icons](https://github.com/lobehub/lobe-icons) are distributed under [public/brands/LICENSE.txt](public/brands/LICENSE.txt).
