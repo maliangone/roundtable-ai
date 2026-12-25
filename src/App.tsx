@@ -375,7 +375,9 @@ export default function App() {
     const targetId = activeDebateId;
     if (!targetId) return false;
     try {
-      await api.interject(targetId, message, 1);
+      if (!message && activeDebate?.studio?.quick) await api.resume(targetId);
+      else await api.interject(targetId, message, 1);
+      if (running && activeDebate?.studio?.quick) return true;
       if (activeDebateIdRef.current === targetId) {
         setRunning(true);
         setStreamKey((k) => k + 1);

@@ -373,6 +373,7 @@ export type AdapterEvent =
   | { type: "notice"; message: string };
 
 export interface ModelRunInput {
+  quickReply?: boolean;
   provider: ProviderRecord;
   model: string;
   systemPrompt: string;

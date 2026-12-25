@@ -1,3 +1,4 @@
+import { leaders, scoreTable, type ChairCall } from "../shared/credits.ts";
 import { callDetail, listCalls } from "./debate/studio.ts";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
@@ -774,6 +775,15 @@ export function createApp(opts?: {
     });
   });
 
+  app.post("/api/debates/:id/resume", (c) => {
+    try {
+      debateManager.resumeChat(c.req.param("id"));
+      return c.json({ ok: true });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
   app.post("/api/debates/:id/interject", async (c) => {
     const id = c.req.param("id");
     const parsed = interjectSchema.safeParse(await c.req.json().catch(() => null));
@@ -869,6 +879,17 @@ export function createApp(opts?: {
         isEn ? "en-US" : "zh-CN"
       )}`
     );
+    if (debate.studio?.scoring && ["consensus", "deadlock"].includes(debate.status)) {
+      const rows = scoreTable(debate, turns, listCalls(debate.id, true) as ChairCall[]);
+      const best = leaders(rows);
+      lines.push("", isEn ? "## Best debater" : "## 最佳辩手",
+        best.length ? best.map(r => r.seat + " · " + r.p.displayName + " · " + r.average + "%").join(" / ")
+          : isEn ? "Insufficient ratings" : "评分未齐，暂不评选", "");
+      for (const r of rows) {
+        lines.push(`- ${r.seat} · ${r.p.displayName} · ${r.average === null ? "—" : r.average + "%"} (${r.count}/${r.entries.length})`);
+      }
+      lines.push("");
+    }
     const modelTurns = turns.filter(
       (t) => t.roundType === "opening" || t.roundType === "debate" || t.roundType === "synthesis"
     );

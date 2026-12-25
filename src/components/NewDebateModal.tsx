@@ -1,3 +1,4 @@
+import { Brand, Avatar } from "./Identity.tsx";
 import { helpers } from "../../shared/helpers.ts";
 import { useEffect, useState } from "react";
 import {
@@ -140,7 +141,8 @@ export function NewDebateComposer({
   const [newProjName, setNewProjName] = useState("");
   const [quick, setQuick] = useState(false);
   const [scoring, setScoring] = useState(true);
-  const [host, setHost] = useState(false);
+  const [hostChoice, setHost] = useState<boolean>();
+  const host = hostChoice ?? quick;
   const [workerOverride, setWorkerOverride] = useState("");
   const [audit, setAudit] = useState(false);
   const workerId = workerOverride || settings?.helpers?.selection || "off";
@@ -518,6 +520,7 @@ export function NewDebateComposer({
                           key={slot.key}
                           className="flex flex-wrap items-center gap-2 rounded-xl border border-stone-200 bg-stone-50/80 px-3 py-2"
                         >
+                          <Avatar label={String.fromCharCode(65 + idx)} size={28} />
                           <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-stone-900 text-[11px] font-semibold text-white">
                             {String.fromCharCode(65 + idx)}
                           </span>
@@ -525,7 +528,7 @@ export function NewDebateComposer({
                             className="min-w-[110px] max-w-[155px] truncate text-xs font-medium text-stone-800"
                             title={p.name}
                           >
-                            {cleanName}
+                            <Brand source={{...p, model: slot.model}} /> {cleanName}
                           </span>
                           <ModelCombobox
                             value={slot.model}
@@ -536,7 +539,7 @@ export function NewDebateComposer({
                             placeholder={tr("搜索或输入模型…", "Search model…")}
                             className="min-w-0 basis-full sm:min-w-[180px] sm:flex-1"
                           />
-                          {reasoningOpts.levels.length > 0 && (
+                          {!quick && reasoningOpts.levels.length > 0 && (
                             <select
                               value={slot.reasoningEffort ?? ""}
                               onChange={(e) =>
@@ -591,7 +594,7 @@ export function NewDebateComposer({
                         onClick={() => addParticipant(p)}
                         className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1 text-xs font-medium text-emerald-800 transition hover:bg-emerald-100 cursor-pointer"
                       >
-                        <Plus className="h-3 w-3" />
+                        <Plus className="h-3 w-3" /><Brand source={p} />
                         {p.name.replace(/\s*\(本机订阅\)/, "")}
                       </button>
                     ))}
@@ -602,7 +605,7 @@ export function NewDebateComposer({
                         onClick={() => addParticipant(p)}
                         className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-xs font-medium text-stone-700 transition hover:bg-stone-100 cursor-pointer"
                       >
-                        <Plus className="h-3 w-3" />
+                        <Plus className="h-3 w-3" /><Brand source={p} />
                         {p.name}
                       </button>
                     ))}
@@ -632,7 +635,10 @@ export function NewDebateComposer({
               </div>
 
               <div className="grid gap-2 rounded-xl border border-stone-200 p-3 text-xs text-stone-700">
-                <label><input type="checkbox" checked={host} onChange={e => setHost(e.target.checked)} /> {tr("总结模型兼任主持，每轮额外调用一次，更新观点图并追问", "Use judge as host. One extra call per round for the map and follow-up.")}</label>
+                <label><input type="checkbox" checked={host} onChange={e => setHost(e.target.checked)} /> {quick ? tr("总结模型兼任主持，第 5 次发言后梳理共同点和分歧", "Use judge as chair after five replies") : tr("总结模型兼任主持，每轮额外调用一次，更新观点图并追问", "Use judge as host. One extra call per round for the map and follow-up.")}</label>
+                {scoring && (!quick || host) && <p className="text-stone-500">{quick
+                  ? tr("每席每段最多 " + Math.ceil(6 / Math.max(2, selected.length)) + " 次，每次 200 字。手动总结时如有待评发言，主持再补评一次。", "Up to " + Math.ceil(6 / Math.max(2, selected.length)) + " replies per seat, 200 characters each. Summarizing adds one chair call for pending ratings.")
+                  : tr("每席每轮一次，计分时每次最多 800 字。按平均积分评选最佳辩手。", "One turn per seat per round. Scored speeches are capped at 800 characters. Highest average earns best debater.")}</p>}
                 <label><input type="checkbox" checked={scoring && (!quick || host)} disabled={quick && !host}
                   onChange={e => setScoring(e.target.checked)} /> {quick
                     ? tr("快聊仅由主持评分，需开启主持", "Chat ratings require the chair")
@@ -657,7 +663,10 @@ export function NewDebateComposer({
               </div>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div>
+                {quick ? <p className="text-xs leading-5 text-stone-600">{tr(
+                  "快聊优先低推理深度。每段最多 6 次发言、2 次小兵执行，插话不加轮，暂停后可继续或总结。",
+                  "Chat prefers low effort. Up to 6 turns and 2 helper attempts per batch. Interjections do not extend it. Continue or summarize when paused."
+                )}</p> : <div>
                   <label className="mb-1 block text-xs font-medium text-stone-600">
                     {tr("最大轮数", "Max Rounds")}
                   </label>
@@ -672,7 +681,7 @@ export function NewDebateComposer({
                     <option value={5}>{tr("5 轮", "5 rounds")}</option>
                     <option value={6}>{tr("6 轮", "6 rounds")}</option>
                   </select>
-                </div>
+                </div>}
 
                 <div>
                   <label className="mb-1 flex items-center gap-1 text-xs font-medium text-stone-600">
@@ -883,10 +892,10 @@ export function NewDebateComposer({
               </button>
               <button type="button" aria-pressed={quick} onClick={() => setQuick(!quick)}
                 className="rounded-lg border border-stone-200 px-3 py-1.5 text-xs aria-pressed:bg-sky-100">
-                {quick ? tr("✓ 快聊 · 轮流发言 ≤200 字", "✓ Chat · ≤200 chars") : tr("切换到快聊", "Switch to chat")}
+                {quick ? tr("✓ 快聊 · 按需发言 ≤200 字", "✓ Chat · ≤200 chars") : tr("切换到快聊", "Switch to chat")}
               </button>
               <span className="text-[11px] text-stone-500">
-                {tr(`${maxRounds} 轮`, `${maxRounds}R`)} · {searchLabel}
+                {quick ? tr("最多 6 次发言后暂停", "Pause after up to 6 replies") : tr(`${maxRounds} 轮`, `${maxRounds}R`)} · {searchLabel}
                 {anonymousMode ? ` · ${tr("匿名", "Anon")}` : ""}
               </span>
               {selectedProject && (

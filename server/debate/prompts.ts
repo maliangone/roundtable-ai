@@ -1,3 +1,4 @@
+import { chatMemory, seatId } from "./chat.ts";
 import { rubric } from "./rubric.ts";
 import { compact } from "./studio.ts";
 import type { DebateRecord, ParticipantConfig, SearchMode, TurnRecord } from "../types.ts";
@@ -402,24 +403,19 @@ function publicNotes(debate: DebateRecord, turns: TurnRecord[]) {
 
 export function buildChatPrompts(debate: DebateRecord, p: ParticipantConfig, history: TurnRecord[], round: number, memory: string) {
   const en = debate.language === "en";
-  const done = history.filter(t => t.status === "done" && t.roundType !== "synthesis" && t.roundNumber <= round);
-  const older = done.filter(t => t.roundType !== "human" && t.roundNumber < round - 1);
-  const recent = done.filter(t => t.roundType === "human" || t.roundNumber >= round - 1);
+  const { recent, archive, index, constraints } = chatMemory(history.filter(t => t.roundNumber <= round));
   const systemPrompt = [
-    en ? "Chat naturally. Respond to the last point with one concrete reason. No essay or headings. At most 200 characters. Respect human constraints."
-      : "像真人聊天一样接上前一句，讲清一个观点和理由。100到200字以内，不写长文、标题或清单。优先遵守用户约束。",
-    en ? "Speak from the assigned seat below." : "请按指定席位发言。",
-  ].filter(Boolean).join("\n");
+    en ? "Chat naturally. One concrete point in at most 200 characters. Respect user constraints. Do not repeat."
+      : "像真人聊天一样接上前一句，讲清一个观点和理由。100到200字以内，不写长文、标题或清单。优先遵守用户约束，不重复。",
+    "End with a separate line NEXT:B naming the most relevant other seat, or NEXT:STOP when done or waiting for user input. Do not call on everyone by default.",
+  ].join("\n");
   const userPrompt = [
-    formatContextBlock(debate), memoryBlock(memory), publicNotes(debate, older),
-    ...recent.map(t => {
-      const speaker = t.roundType === "human" ? (en ? "User" : "用户") :
-        labelForTurn(debate, debate.participants.find(p => p.id === t.participantId), t);
-      return `R${t.roundNumber} ${speaker}: ${t.content}`;
-    }),
-    en ? `Your seat is ${getParticipantLabel(debate, p)}.` : `你是「${getParticipantLabel(debate, p)}」。`, p.roleHint,
-    round > 1 && (en ? "Append a stance block. Only agree if fully resolved." : "发言后附立场块。只有完全解决分歧才填 agree。"),
-    round > 1 && '```stance\n{"status":"agree|conditional_agree|disagree","summary":"…","agreements":[],"disagreements":[]}\n```',
+    formatContextBlock(debate), memoryBlock(memory).slice(0, 1800),
+    "Seats: " + debate.participants.map(person => seatId(person) + (person.roleHint ? " " + person.roleHint.slice(0, 40) : "")).join(", "),
+    constraints && "Earlier user guidance: " + constraints,
+    archive.size && "Archive H1-H" + archive.size + " (recent titles only): " + JSON.stringify(index),
+    ...recent.map(t => (t.roundType === "human" ? (en ? "User" : "用户") : t.anonymousLabel?.slice(-1)) + ": " + t.content),
+    en ? "Your seat is " + seatId(p) : "你的席位是 " + seatId(p), p.roleHint,
   ].filter(Boolean).join("\n\n");
-  return { systemPrompt, userPrompt };
+  return { systemPrompt, userPrompt, archive };
 }

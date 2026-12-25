@@ -1,3 +1,4 @@
+import { CHAT } from "../../../shared/chat.ts";
 import type { Citation, ModelRunInput, ModelRunResult, ReasoningEffort } from "../../types.ts";
 import { ANTHROPIC_LOCAL_TOOLS, executeLocalTool } from "../../search/index.ts";
 import { protocolSupportsNativeSearch } from "../presets.ts";
@@ -47,7 +48,8 @@ export async function runAnthropic(input: ModelRunInput): Promise<ModelRunResult
   const messages: Array<Record<string, unknown>> = [{ role: "user", content: input.userPrompt }];
 
   try {
-    for (let step = 0; step <= MAX_TOOL_ROUNDS; step++) {
+    const limit = input.quickReply ? 1 : MAX_TOOL_ROUNDS;
+    for (let step = 0; step <= limit; step++) {
       const headers: Record<string, string> = {
         "Content-Type": "application/json",
         "anthropic-version": "2023-06-01",
@@ -58,21 +60,21 @@ export async function runAnthropic(input: ModelRunInput): Promise<ModelRunResult
 
       const body: Record<string, unknown> = {
         model: input.model,
-        max_tokens: 4096,
+        max_tokens: input.quickReply ? CHAT.output : 4096,
         stream: true,
         messages,
       };
       if (useThinking && input.reasoningEffort) {
         const budget = mapAnthropicThinkingBudget(input.reasoningEffort);
         body.thinking = { type: "enabled", budget_tokens: budget };
-        body.max_tokens = Math.max(8192, budget + 4096);
+        body.max_tokens = input.quickReply ? budget + CHAT.output : Math.max(8192, budget + 4096);
       }
       if (input.systemPrompt.trim()) {
         body.system = input.systemPrompt;
       }
       if (mode === "native") {
-        body.tools = [{ type: "web_search_20250305", name: "web_search", max_uses: 5 }];
-      } else if (mode === "local" && step < MAX_TOOL_ROUNDS) {
+        body.tools = [{ type: "web_search_20250305", name: "web_search", max_uses: limit }];
+      } else if (mode === "local" && step < limit) {
         body.tools = ANTHROPIC_LOCAL_TOOLS;
       }
 
@@ -328,7 +330,7 @@ export async function runAnthropic(input: ModelRunInput): Promise<ModelRunResult
         throw new Error("Anthropic 模型拒绝回答此请求");
       }
       if (stopReason === "pause_turn") {
-        if (step >= MAX_TOOL_ROUNDS) {
+        if (step >= limit) {
           throw new Error("Anthropic pause_turn 续传次数已达上限");
         }
         // Replay ALL ordered assistant content blocks (including server_tool_use / web_search_tool_result)
@@ -336,7 +338,7 @@ export async function runAnthropic(input: ModelRunInput): Promise<ModelRunResult
         continue;
       }
 
-      if (mode !== "local" || localToolCalls.length === 0 || step >= MAX_TOOL_ROUNDS) {
+      if (mode !== "local" || localToolCalls.length === 0 || step >= limit) {
         if (stopReason !== "end_turn" && stopReason !== "stop_sequence") {
           throw new Error(`Anthropic 未正常结束 (${stopReason || "missing stop_reason"})`);
         }

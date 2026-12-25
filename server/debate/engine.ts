@@ -1,3 +1,6 @@
+import { CHAT, DEBATE_CHARS, seatLimit } from "../../shared/chat.ts";
+import { chatEffort, nextSpeaker, routing } from "./chat.ts";
+import { Registry } from "./registry.ts";
 import { randomUUID } from "node:crypto";
 import {
   isValidReasoningEffort,
@@ -29,7 +32,7 @@ import {
 } from "../db.ts";
 import { chairPrompts } from "./chair.ts";
 import { helpers } from "../../shared/helpers.ts";
-import { agenda, withWorker, studioRunner, type JobCache } from "./studio.ts";
+import { agenda, hasChairReport, withWorker, studioRunner, type JobCache } from "./studio.ts";
 import { defaultModelRunner } from "../providers/adapters/index.ts";
 import {
   applyDebateToProjectMemory,
@@ -108,6 +111,7 @@ interface ActiveDebateState {
   runToken: number;
   chatToken?: number;
   jobs?: JobCache;
+  registry?: Registry;
   liveTurns: Map<string, LiveTurnBuffer>;
 }
 
@@ -148,6 +152,7 @@ export class DebateManager {
     if (promiseRef && s.runningPromise === promiseRef) {
       s.runningPromise = null;
       s.jobs = undefined;
+      s.registry = undefined;
     }
     if (s.subscribers.size === 0 && !s.runningPromise && s.liveTurns.size === 0) {
       this.active.delete(debateId);
@@ -231,7 +236,9 @@ export class DebateManager {
       )
         ? provider.extra.userDefaultReasoningEffort
         : undefined;
-      const effectiveEffort = p.reasoningEffort ?? providerDefaultEffort;
+      const requested = p.reasoningEffort ?? providerDefaultEffort;
+      const effectiveEffort = input.studio?.quick
+        ? chatEffort(provider, { model: p.model, reasoningEffort: requested }) : requested;
       return {
         id: `p-${idx + 1}-${randomUUID().slice(0, 6)}`,
         providerId: provider.id,
@@ -358,6 +365,19 @@ export class DebateManager {
     state.runningPromise = p;
 
     return humanTurn;
+  }
+
+  resumeChat(id: string) {
+    const debate = getDebateById(id);
+    if (!debate?.studio?.quick || debate.status !== "waiting_user" || this.isRunning(id)) {
+      throw new Error("当前快聊未暂停");
+    }
+    const state = this.getOrCreateState(id);
+    const token = ++state.runToken;
+    state.controller = new AbortController();
+    const round = debate.currentRound + 1;
+    const p = this.runLoop(id, round, round, state.controller.signal, token).finally(() => this.cleanupIfIdle(id, p));
+    state.runningPromise = p;
   }
 
   private finalizeStreamingTurns(debateId: string, reason: string) {
@@ -500,7 +520,8 @@ export class DebateManager {
           .reduce((max, t) => Math.max(max, t.roundNumber), 0);
         let latestStatus: DebateStatus = prevStatus === "running" ? "deadlock" : prevStatus;
         let evalRes = evaluateConsensus([]);
-        if (latestDebateRound > 0) {
+        if (debate.studio?.quick) latestStatus = "waiting_user";
+        else if (latestDebateRound > 0) {
           const roundDoneTurns = latestTurns.filter(
             (t) => t.roundNumber === latestDebateRound && t.roundType === "debate" && t.status === "done"
           );
@@ -571,7 +592,15 @@ export class DebateManager {
               .filter((t) => t.roundNumber === latestAttemptedRound && t.roundType === "debate" && t.status === "done")
               .map((t) => t.stance)
           : [];
-      const evalRes = evaluateConsensus(lastRoundStances, debate.participants.length);
+      // Chat does not solicit votes. Repeated speakers cannot establish unanimity.
+      const evalRes = evaluateConsensus(debate.studio?.quick ? [] : lastRoundStances, debate.participants.length);
+      if (debate.studio?.quick && debate.studio.host && debate.studio.scoring) {
+        const last = allTurns.findLast(t => t.participantId && t.status === "done" && t.roundType !== "synthesis");
+        if (last && !hasChairReport(debate.id, last.id)) {
+          await this.chairRound(debate, last.roundNumber, signal, token);
+          if (signal.aborted || state.runToken !== token) return;
+        }
+      }
       await this.executeSynthesis(debate, allTurns, evalRes.reached, evalRes.openDisagreements, signal, token);
       if (state.runToken !== token) return;
       const finalStatus: DebateStatus = evalRes.reached ? "consensus" : "deadlock";
@@ -599,6 +628,13 @@ export class DebateManager {
   ) {
     const state = this.getOrCreateState(debateId);
     try {
+      const session = getDebateById(debateId);
+      if (!session) return;
+      state.registry = new Registry(Boolean(session.studio?.quick));
+      if (session.studio?.quick) {
+        await this.chatBatch(session, startRound, signal, token);
+        return;
+      }
       let consensusReached = false;
       let openDisagreements: string[] = [];
       let lastEval = evaluateConsensus([]);
@@ -614,42 +650,16 @@ export class DebateManager {
 
         state.jobs = new Map();
         const historyTurns = listTurnsByDebate(debateId);
-        let successfulTurns: TurnRecord[];
-        if (debate.studio?.quick) {
-          state.chatToken = token;
-          successfulTurns = [];
-          try {
-            for (const p of debate.participants) {
-              if (signal.aborted || state.runToken !== token) return;
-              const turn = await this.executeParticipantTurn(debate, p, listTurnsByDebate(debateId), round, roundType, signal, token);
-              if (turn.status === "done") successfulTurns.push(turn);
-            }
-          } finally {
-            if (state.chatToken === token) state.chatToken = undefined;
-          }
-        } else {
-          const settled = await Promise.allSettled(
-            debate.participants.map(p => this.executeParticipantTurn(debate, p, historyTurns, round, roundType, signal, token))
-          );
-          successfulTurns = settled.flatMap(r => r.status === "fulfilled" && r.value.status === "done" ? [r.value] : []);
-        }
+        const settled = await Promise.allSettled(
+          debate.participants.map(p => this.executeParticipantTurn(debate, p, historyTurns, round, roundType, signal, token))
+        );
+        const successfulTurns = settled.flatMap(r => r.status === "fulfilled" && r.value.status === "done" ? [r.value] : []);
         if (signal.aborted || state.runToken !== token) return;
         if (successfulTurns.length && debate.studio?.host) {
-          if (debate.studio.quick) state.chatToken = token;
-          try {
-            await this.chairRound(debate, round, signal, token);
-          } finally {
-            if (state.chatToken === token) state.chatToken = undefined;
-          }
+          await this.chairRound(debate, round, signal, token);
           if (signal.aborted || state.runToken !== token) return;
         }
         state.jobs = undefined;
-        const interrupted = debate.studio?.quick && listTurnsByDebate(debateId).some(t =>
-          t.roundType === "human" && !historyTurns.some(old => old.id === t.id));
-        if (interrupted && round === maxRounds) {
-          maxRounds++;
-          updateDebate(debateId, { maxRounds });
-        }
         if (successfulTurns.length === 0) {
           throw new Error(`第 ${round} 轮所有模型均调用失败，请检查订阅登录态、API Key 或网络连接。`);
         }
@@ -659,7 +669,6 @@ export class DebateManager {
             successfulTurns.map((t) => t.stance),
             debate.participants.length
           );
-          if (interrupted) lastEval = { ...lastEval, reached: false };
           consensusReached = lastEval.reached;
           openDisagreements = lastEval.openDisagreements;
         }
@@ -699,6 +708,48 @@ export class DebateManager {
     }
   }
 
+  private async chatBatch(debate: DebateRecord, round: number, signal: AbortSignal, token: number) {
+    const id = debate.id;
+    const state = this.getOrCreateState(id);
+    const stale = () => signal.aborted || state.runToken !== token;
+    const maxRounds = Math.max(round, debate.maxRounds);
+    updateDebate(id, { currentRound: round, maxRounds, status: "running" });
+    const roundType = round === 1 ? "opening" : "debate";
+    this.emit(id, "round_start", { roundNumber: round, roundType, maxRounds });
+    state.chatToken = token;
+    state.jobs = new Map();
+    let suggested: string | undefined;
+    let completed = 0;
+    try {
+      for (let i = 0; i < CHAT.turns && !stale(); i++) {
+        const history = listTurnsByDebate(id);
+        const speaker = nextSpeaker(debate, history, suggested, round);
+        const turn = await this.executeParticipantTurn(debate, speaker, history, round, roundType, signal, token);
+        if (stale()) return;
+        suggested = undefined;
+        if (turn.status !== "done") continue;
+        completed++;
+        suggested = turn.rawContent.trim().match(routing)?.[1].toUpperCase();
+        if (debate.studio?.host && completed === CHAT.chairAfter) {
+          const nominated = await this.chairRound(debate, round, signal, token);
+          if (nominated) suggested = nominated;
+          if (stale()) return;
+        }
+        // An interjection overrides a pending stop but never replenishes the budget.
+        const last = listTurnsByDebate(id).at(-1);
+        const heardAll = new Set([...history, turn].filter(t => t.roundNumber === round && t.status === "done" &&
+          t.participantId && t.roundType !== "synthesis").map(t => t.participantId)).size === debate.participants.length;
+        if (suggested === "STOP" && last?.roundType !== "human" && (!debate.studio?.scoring || heardAll)) break;
+      }
+      if (!completed) throw new Error("快聊发言全部失败，请检查模型设置");
+      if (stale()) return;
+      updateDebate(id, { status: "waiting_user" });
+      this.emit(id, "debate_done", { status: "waiting_user", synthesisStale: Boolean(debate.synthesisContent) });
+    } finally {
+      if (state.chatToken === token) state.chatToken = undefined;
+    }
+  }
+
   private async chairRound(debate: DebateRecord, round: number, signal: AbortSignal, token: number) {
     const chair = debate.synthesizer ?? debate.participants[0];
     const provider = this.providerLookup(chair.providerId);
@@ -707,22 +758,30 @@ export class DebateManager {
     const last = transcript.findLast(t => t.roundNumber === round && t.participantId && t.status === "done");
     if (!last) return;
     try {
-      await this.callFor(debate, round, last.id)("host", {
+      const result = await this.callFor(debate, round, last.id)("host", {
         provider, model: chair.model, reasoningEffort: chair.reasoningEffort,
         searchMode: "off", searchSettings: this.settingsLookup().search, signal, onEvent: () => {},
         ...chairPrompts(debate, transcript, round),
       });
+      if (this.active.get(debate.id)?.runToken === token) this.emit(debate.id, "map_updated", { round });
+      if (debate.studio?.quick) {
+        const next = JSON.parse(result.text.trim().replace(/^```(?:json)?\s*|\s*```$/gi, "")).next;
+        if (typeof next === "string" && /^[A-J]$/.test(next)) return next;
+      }
     } catch {
       // Existing speeches and votes stay valid when the optional chair is unavailable.
     }
-    if (this.active.get(debate.id)?.runToken === token) this.emit(debate.id, "map_updated", { round });
   }
 
   private callFor(debate: DebateRecord, round: number, turnId: string) {
     const call = studioRunner(this.runner, debate, round, turnId);
-    return (kind: "seat" | "host" | "synthesis", input: ModelRunInput) => {
+    return (kind: "seat" | "host" | "synthesis", input: ModelRunInput, archive?: Map<string, string>) => {
       const selection = debate.studio?.workerId;
-      if (!selection) return call(kind, input);
+      const state = this.active.get(debate.id);
+      const registry = kind === "seat" && (debate.studio?.quick || round > 1) ? state?.registry : undefined;
+      if ((debate.studio?.quick || debate.studio?.scoring) && kind === "host") return call(kind, input);
+      if (debate.studio?.quick && kind === "synthesis") return call(kind, input);
+      if (!selection) return archive?.size ? withWorker(call, kind, input, [], undefined, undefined, archive) : call(kind, input);
       const pinned = selection === "auto" ? null : this.providerLookup(selection);
       const pool = helpers(selection === "auto" ? listProviders() : pinned ? [pinned] : [], selection);
       const profiles = this.settingsLookup().helpers?.profiles;
@@ -735,9 +794,9 @@ export class DebateManager {
       }).filter(c => c.model);
       if (!candidates.length) {
         input.onEvent({ type: "notice", message: debate.language === "en" ? "No available helper" : "暂无可用小兵，继续独立作答" });
-        return call(kind, input);
+        if (!archive?.size) return call(kind, input);
       }
-      return withWorker(call, kind, input, candidates, this.active.get(debate.id)?.jobs);
+      return withWorker(call, kind, input, candidates, state?.jobs, registry, archive);
     };
   }
 
@@ -826,6 +885,15 @@ export class DebateManager {
       if (ev.type === "delta") {
         rawContent += ev.text;
         if (debate.studio?.quick) return;
+        if (debate.studio?.scoring) {
+          if (Array.from(liveBuffer.content).length >= DEBATE_CHARS) return;
+          const clipped = Array.from(rawContent.split("```stance")[0]).slice(0, DEBATE_CHARS).join("");
+          const delta = clipped.slice(liveBuffer.content.length);
+          liveBuffer.content = clipped;
+          liveBuffer.rawContent = rawContent;
+          if (delta) this.emit(debate.id, "turn_delta", { turnId: turn.id, roundNumber, delta });
+          return;
+        }
         liveBuffer.content = rawContent;
         liveBuffer.rawContent = rawContent;
         this.emit(debate.id, "turn_delta", { turnId: turn.id, roundNumber, delta: ev.text });
@@ -879,8 +947,28 @@ export class DebateManager {
     try {
       const searchSettings = this.settingsLookup().search;
       const call = this.callFor(debate, roundNumber, turn.id);
-      const focus = debate.studio?.host && !existingTurn ? agenda(debate.id, roundNumber - 1, turn.id) : null;
+      const focus = debate.studio?.host && !existingTurn ? agenda(debate.id, debate.studio.quick ? roundNumber : roundNumber - 1, turn.id, !!debate.studio.quick) : null;
       if (focus) prompts.userPrompt += (debate.language === "en" ? "\n\nChair questions: " : "\n\n主持人追问：") + focus;
+      const quick = debate.studio?.quick;
+      const scored = debate.studio?.scoring;
+      if (quick || scored) {
+        const attempts = historyTurns.filter(t => t.roundNumber === roundNumber && t.participantId && t.roundType !== "synthesis");
+        const mine = attempts.filter(t => t.participantId === participant.id).length;
+        const cap = quick ? seatLimit(debate.participants.length) : debate.maxRounds;
+        const remaining = quick ? cap - mine : cap - roundNumber + 1;
+        const en = debate.language === "en";
+        const chars = quick ? CHAT.chars : DEBATE_CHARS;
+        prompts.systemPrompt += "\n" + (en
+          ? `Speech body at most ${chars} characters. Plan your limited turns. Make one precise contribution, avoid repetition. Keep required metadata separate.`
+          : `正文不超过${chars}字。提前分配发言机会，一次说清一个关键观点，避免重复。结构化信息另附。`);
+        if (scored) prompts.systemPrompt += "\n" + (en
+          ? "Best debater is awarded by mean credit. Evidence, logic, relevance, actionability and subjective insight each count 20%. No bonus for length or agreement. Never solicit points."
+          : "最佳辩手按有效发言平均积分评选。证据、逻辑、切题、可执行、主观启发性各占20%。不按篇幅或附和加分，禁止拉票。") +
+          (quick ? (en ? " Anonymous chair rating." : " 主持匿名打分。") :
+            (en ? " Peer median 70%, chair 30% when both available." : " 有两类评分时同行中位数占70%，主持占30%。"));
+        prompts.userPrompt += "\n" + (en ? `Your turn budget including this reply: ${remaining}/${cap}.` : `你的发言额度（含本次）：${remaining}/${cap}。`);
+        if (quick) prompts.userPrompt += en ? ` Batch remaining: ${CHAT.turns - attempts.length}.` : ` 本段全场还剩${CHAT.turns - attempts.length}次。`;
+      }
       const input = {
         provider,
         model: participant.model,
@@ -889,13 +977,15 @@ export class DebateManager {
         searchMode: effectiveSearchMode,
         searchSettings,
         reasoningEffort: participant.reasoningEffort,
+        quickReply: debate.studio?.quick,
         signal,
         onEvent: handleEvent,
       };
-      const runResult = await call("seat", input);
+      const runResult = await call("seat", input, "archive" in prompts ? prompts.archive as Map<string, string> : undefined);
 
       const finalRaw = runResult.text || rawContent;
-      const parsed = roundType === "debate" ? parseStance(finalRaw) : { cleanContent: finalRaw.trim(), stance: null };
+      const visible = debate.studio?.quick ? finalRaw.trim().replace(routing, "").trim() : finalRaw;
+      const parsed = roundType === "debate" || debate.studio?.quick ? parseStance(visible) : { cleanContent: visible.trim(), stance: null };
       if (parsed.stance?.reviews) {
         const eligible = new Set(historyTurns.filter(t => t.roundNumber === roundNumber - 1 &&
           t.participantId && t.participantId !== participant.id && t.status === "done" &&
@@ -905,9 +995,12 @@ export class DebateManager {
         else delete parsed.stance.reviews;
       }
       if (debate.studio?.quick) {
-        parsed.cleanContent = Array.from(parsed.cleanContent).slice(0, 200).join("");
+        parsed.cleanContent = Array.from(parsed.cleanContent).slice(0, CHAT.chars).join("");
+        parsed.stance = null;
+        if (!parsed.cleanContent && routing.test(finalRaw.trim())) parsed.cleanContent = debate.language === "en" ? "Pass" : "暂不补充";
         if (!parsed.cleanContent) throw new Error("Empty chat reply");
       }
+      if (scored && !quick) parsed.cleanContent = Array.from(parsed.cleanContent).slice(0, DEBATE_CHARS).join("");
       const durationMs = Date.now() - startMs;
 
       const now = Date.now();

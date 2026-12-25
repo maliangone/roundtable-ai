@@ -43,7 +43,7 @@ test("chat is sequential, accepts a live human constraint and never forwards hid
   expect(calls[1].userPrompt).toContain("🦊");
   expect(calls[1].userPrompt).not.toContain("overflow");
   expect(Array.from(listTurnsByDebate(id)[0].content)).toHaveLength(200);
-  expect(listCalls(id)).toHaveLength(5);
+  expect(listCalls(id)).toHaveLength(6);
   expect(JSON.stringify(listCalls(id))).not.toContain("credential-sentinel");
   deleteDebate(id);
   expect(listCalls(id)).toHaveLength(0);
@@ -83,7 +83,7 @@ for (const job of ["compute", "search"]) {
     expect(calls[1].userPrompt).toBe("verify 6*7");
     expect(calls[1].searchMode).toBe(job === "compute" ? "off" : "native");
     expect(calls[2].userPrompt).toContain("42");
-    expect(calls).toHaveLength(7);
+    expect(calls).toHaveLength(8);
     expect(listTurnsByDebate(id)[0].toolEvents[0].name).toBe("codex_" + job);
   });
 }
@@ -112,7 +112,7 @@ test("compaction preserves public summary, human input, endings and originals", 
   expect(turns[0].content.length).toBe(503);
 });
 
-test("an interruption during the last vote forces a fresh vote before consensus", async () => {
+test("interjections never add automatic turns and cannot imply consensus", async () => {
   let release!: () => void;
   let started!: () => void;
   const gate = new Promise<void>(r => { release = r; });
@@ -128,8 +128,9 @@ test("an interruption during the last vote forces a fresh vote before consensus"
   m.interjectAndContinue(id, "new limit");
   release();
   await m.waitForCompletion(id);
-  expect(getDebateById(id)?.currentRound).toBe(3);
-  expect(getDebateById(id)?.status).toBe("consensus");
+  expect(getDebateById(id)?.currentRound).toBe(1);
+  expect(getDebateById(id)?.status).toBe("waiting_user");
+  expect(calls).toHaveLength(6);
   expect(calls[4]).toContain("new limit");
   expect(calls[5]).toContain("new limit");
   expect(listCalls(id)).toHaveLength(0);
@@ -158,17 +159,17 @@ test("all seats receive the helper contract. Auto retries in order with provider
     if (input.provider.id === "agy") return answer("evidence");
     return answer("plain");
   } });
-  const { id } = m.createAndStartDebate({ ...config, studio: { quick: true } });
+  const { id } = m.createAndStartDebate({ ...config });
   await m.waitForCompletion(id);
-  expect(calls.slice(1, 4).map(c => [c.provider.id, c.model, c.reasoningEffort])).toEqual([
+  expect(calls.filter(c => c.provider.kind === "subscription").map(c => [c.provider.id, c.model, c.reasoningEffort])).toEqual([
     ["worker", "cheap", "low"], ["claude", "haiku", "medium"], ["agy", "flash", "high"],
   ]);
   expect(calls[0].provider.presetId).toBe("deepseek");
   expect(calls[0].systemPrompt).toContain("HELPER:search");
-  expect(calls[4].userPrompt).toContain("evidence");
-  expect(calls[5].systemPrompt).toContain("HELPER:review");
-  expect(calls[5].systemPrompt).toContain("HELPER:compute");
-  expect(calls[1].systemPrompt).not.toContain("HELPER:");
+  expect(calls[5].userPrompt).toContain("evidence");
+  expect(calls[1].systemPrompt).toContain("HELPER:review");
+  expect(calls[1].systemPrompt).toContain("HELPER:compute");
+  expect(calls[2].systemPrompt).not.toContain("HELPER:");
   expect(calls.at(-1)?.systemPrompt).not.toContain("HELPER:search");
   expect(listTurnsByDebate(id)[0].toolEvents.map(t => t.status)).toEqual(["error", "error", "done"]);
 });
@@ -189,7 +190,7 @@ test("pinning Claude never falls back to Codex, even on failure", async () => {
   expect(listTurnsByDebate(id)[0].content).toBe("ok");
 });
 
-test("chair maps public speakers only and forwards just the next question", async () => {
+test("chair checks in after five speeches and forwards only public guidance", async () => {
   const { readMap } = await import("../../shared/map.ts");
   const calls: ModelRunInput[] = [];
   const m = manager(async input => {
@@ -203,9 +204,9 @@ test("chair maps public speakers only and forwards just the next question", asyn
   });
   const { id } = m.createAndStartDebate({ ...config, studio: { quick: true, host: true } });
   await m.waitForCompletion(id);
-  expect(calls[3].userPrompt).toContain("Cost limit?");
-  expect(calls[3].userPrompt).not.toContain("map-only");
-  expect(JSON.parse(calls[2].userPrompt).speakers).toHaveLength(2);
+  expect(calls[6].userPrompt).toContain("Cost limit?");
+  expect(calls[6].userPrompt).not.toContain("map-only");
+  expect(JSON.parse(calls[5].userPrompt).speakers).toHaveLength(2);
   expect(calls).toHaveLength(7);
   const last = listCalls(id).at(-1) as { result: string };
   const map = readMap(last.result, ["A", "B"]);
@@ -288,7 +289,7 @@ test("six long speakers share a bounded critique prefix and batch the chair", as
     return answer("文".repeat(5000) + '\n```stance\n{"status":"disagree","summary":"point","agreements":[],"disagreements":["cost"]}\n```');
   });
   const { id } = m.createAndStartDebate({
-    ...config, maxRounds: 3, studio: { host: true, scoring: true },
+    ...config, maxRounds: 3, studio: { host: true, scoring: false },
     participants: Array.from({ length: 6 }, (_, i) => ({ ...participants[i % 2], roleHint: "lens " + i })),
   });
   await m.waitForCompletion(id);
@@ -302,4 +303,173 @@ test("six long speakers share a bounded critique prefix and batch the chair", as
     expect(prefixes[0].length).toBeGreaterThan(15000);
     expect(prefixes[0].length).toBeLessThan(18000);
   }
+});
+
+test("chat honors routing, pauses early, and resumes without inventing a user message", async () => {
+  const calls: ModelRunInput[] = [];
+  const m = manager(async input => {
+    calls.push(input);
+    return answer(calls.length === 1 ? "proposal\nNEXT:C" : "enough\nNEXT:STOP");
+  });
+  const { id } = m.createAndStartDebate({ ...config, participants: [...participants, participants[0]], studio: { quick: true } });
+  await m.waitForCompletion(id);
+  expect(listTurnsByDebate(id).map(t => t.anonymousLabel?.slice(-1))).toEqual(["A", "C"]);
+  expect(calls[1].userPrompt).not.toContain("NEXT:");
+  expect(getDebateById(id)?.status).toBe("waiting_user");
+  m.resumeChat(id);
+  expect(() => m.resumeChat(id)).toThrow();
+  await m.waitForCompletion(id);
+  expect(listTurnsByDebate(id).map(t => t.content)).toEqual(["proposal", "enough", "enough"]);
+  m.interjectAndContinue(id, "@C please");
+  await m.waitForCompletion(id);
+  expect(listTurnsByDebate(id).at(-1)?.anonymousLabel?.slice(-1)).toBe("C");
+  m.forceSynthesize(id);
+  await m.waitForCompletion(id);
+  expect(listTurnsByDebate(id).at(-1)?.roundType).toBe("synthesis");
+  expect(getDebateById(id)?.status).not.toBe("consensus");
+});
+
+test("registry shares titles only, reads by id, and caps helper attempts including fallback", async () => {
+  const calls: ModelRunInput[] = [];
+  let workers = 0;
+  const m = manager(async input => {
+    if (input.provider.id === "worker") {
+      workers++;
+      return answer("private-result");
+    }
+    calls.push(input);
+    if (calls.length === 1) return answer("HELPER:compute private-task\nTITLE: GDP 2025");
+    if (calls.length === 3) return answer("HELPER:reuse T1");
+    if (calls.length === 5) return answer("HELPER:review unrelated");
+    return answer("public");
+  });
+  const { id } = m.createAndStartDebate({ ...config, studio: { quick: true, workerId: "worker" } });
+  await m.waitForCompletion(id);
+  expect(workers).toBe(2);
+  expect(calls[2].userPrompt).toContain("GDP 2025");
+  expect(calls[2].userPrompt).not.toContain("private-");
+  expect(calls[3].userPrompt).toContain("private-result");
+  expect(calls[6].systemPrompt).not.toContain("HELPER:compute");
+  expect(calls[6].userPrompt).not.toContain("unrelated");
+  expect(listTurnsByDebate(id)[1].toolEvents[0].name).toBe("memory_reuse");
+  m.resumeChat(id);
+  await m.waitForCompletion(id);
+  expect(calls.at(-1)?.userPrompt).not.toContain("GDP 2025");
+});
+
+test("chat archive offers public history by id with helpers disabled and a six-message window", async () => {
+  const calls: ModelRunInput[] = [];
+  const m = manager(async input => {
+    calls.push(input);
+    if (calls.length === 1) return answer("x".repeat(80) + "old detail" + "x".repeat(150) + "raw-secret");
+    if (calls.length === 8) return answer("HELPER:history H1");
+    return answer("point " + calls.length);
+  });
+  const { id } = m.createAndStartDebate({ ...config, studio: { quick: true } });
+  await m.waitForCompletion(id);
+  m.resumeChat(id);
+  await m.waitForCompletion(id);
+  expect(calls[7].userPrompt).toContain("Archive H1");
+  expect(calls[7].userPrompt).not.toContain("old detail");
+  expect(calls[8].userPrompt).toContain("old detail");
+  expect(calls[8].userPrompt).not.toContain("raw-secret");
+  expect(calls[9].userPrompt).not.toContain("old detail");
+});
+
+test("six speakers and repeated interruptions still make at most six turns and one chair request", async () => {
+  let calls = 0;
+  let id = "";
+  const m = manager(async input => {
+    await Bun.sleep(1);
+    calls++;
+    if (calls <= 3) m.interjectAndContinue(id, "@B follow up");
+    if (input.systemPrompt.startsWith("Chair")) return answer("Check cost");
+    return answer("文".repeat(200) + "\nNEXT:A");
+  });
+  id = m.createAndStartDebate({ ...config, participants: [...participants, ...participants, ...participants],
+    maxRounds: 3, studio: { quick: true, host: true, scoring: true } }).id;
+  await m.waitForCompletion(id);
+  expect(calls).toBe(7);
+  expect(listTurnsByDebate(id).filter(t => t.roundType === "human")).toHaveLength(3);
+  const turns = listTurnsByDebate(id).filter(t => t.participantId);
+  expect(turns.filter(t => t.anonymousLabel?.endsWith("B"))).toHaveLength(1);
+  expect(new Set(turns.map(t => t.participantId)).size).toBe(6);
+  expect(getDebateById(id)?.status).toBe("waiting_user");
+});
+
+test("anonymous chair grades each speech once, finalizes pending grades, and awards by average", async () => {
+  const { leaders, scoreTable } = await import("../../shared/credits.ts");
+  const panels: number[][] = [];
+  const calls: ModelRunInput[] = [];
+  const m = manager(async input => {
+    if (input.systemPrompt.startsWith("Chair")) {
+      const { pending, speakers } = JSON.parse(input.userPrompt);
+      panels.push(pending.map((p: any) => p.speech));
+      expect(input.userPrompt).not.toContain("Proposal ");
+      return answer(JSON.stringify({
+        next: "B", common: "common", open: "cost", question: "what changed?",
+        points: speakers.map(({ seat }: any) => ({ seat, point: "idea" })),
+        ratings: pending.map(({ seat, speech }: any) => ({ seat, speech, why: "specific reason",
+          marks: [4, 4, 4, 4, seat === "A" ? 5 : 2] })),
+      }));
+    }
+    if (input.systemPrompt.includes("Chief Synthesizer")) return answer("summary");
+    calls.push(input);
+    return answer("ok\nNEXT:B");
+  });
+  const { id } = m.createAndStartDebate({ ...config, studio: { quick: true, host: true, scoring: true } });
+  await m.waitForCompletion(id);
+  expect(calls[0].systemPrompt).toContain("Best debater");
+  expect(calls[0].userPrompt).toContain("3/3");
+  expect(calls[5].userPrompt).toContain("what changed?");
+  expect(calls[5].userPrompt).not.toContain("specific reason");
+  const table = () => scoreTable(getDebateById(id)!, listTurnsByDebate(id), listCalls(id, true) as any);
+  expect(leaders(table())).toHaveLength(0);
+  m.forceSynthesize(id);
+  await m.waitForCompletion(id);
+  expect(panels).toEqual([[1, 2, 3, 4, 5], [6]]);
+  expect(table().map(row => row.count)).toEqual([3, 3]);
+  expect(leaders(table()).map(row => row.seat)).toEqual(["A"]);
+  expect(leaders(table().map(row => ({ ...row, average: 80 })))).toHaveLength(2);
+});
+
+test("scored standard mode clips the public body without discarding stance", async () => {
+  const calls: ModelRunInput[] = [];
+  const m = manager(async input => {
+    calls.push(input);
+    return answer("文".repeat(1000) + '\n```stance\n{"status":"agree","disagreements":[]}\n```');
+  });
+  const { id } = m.createAndStartDebate({ ...config, studio: { scoring: true } });
+  await m.waitForCompletion(id);
+  expect(calls[0].systemPrompt).toContain("800");
+  expect(calls[0].userPrompt).toContain("2/2");
+  expect(calls[2].userPrompt).not.toContain("文".repeat(801));
+  expect(listTurnsByDebate(id)[2].stance?.status).toBe("agree");
+});
+
+test("failed automatic helper attempts consume the same two-call chat budget", async () => {
+  const { getProviderById } = await import("../db.ts");
+  for (const [id, protocol] of [["claude", "claude-cli"], ["agy", "antigravity-cli"]] as const) {
+    upsertProvider({ ...getProviderById("worker")!, id, protocol });
+  }
+  const jobs: string[] = [];
+  const m = manager(async input => {
+    if (input.provider.kind === "subscription") {
+      jobs.push(input.provider.id);
+      throw new Error("offline");
+    }
+    return answer(input.systemPrompt.includes("HELPER:compute") && !input.userPrompt.includes("helper has already run")
+      ? "HELPER:compute one" : "ok");
+  });
+  const { id } = m.createAndStartDebate({ ...config, studio: { quick: true, workerId: "auto" } });
+  await m.waitForCompletion(id);
+  expect(jobs).toEqual(["worker", "claude"]);
+});
+
+test("brand lookup prioritizes model over gateway and does not treat a protocol as a logo", async () => {
+  const { brandFor } = await import("../../shared/brands.ts");
+  expect(brandFor("deepseek/deepseek-chat", "openrouter")).toBe("deepseek");
+  expect(brandFor("unknown", "custom", "openai-chat")).toBeUndefined();
+  expect(brandFor("mini", null, "antigravity-cli")).toBe("antigravity");
+  expect(brandFor("gpt-5-codex")).toBe("codex");
 });

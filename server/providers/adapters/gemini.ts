@@ -1,3 +1,4 @@
+import { CHAT } from "../../../shared/chat.ts";
 import type { Citation, ModelRunInput, ModelRunResult, ReasoningEffort } from "../../types.ts";
 import { executeLocalTool, GEMINI_LOCAL_TOOLS } from "../../search/index.ts";
 import {
@@ -47,7 +48,8 @@ export async function runGemini(input: ModelRunInput): Promise<ModelRunResult> {
   ];
 
   try {
-    for (let step = 0; step <= MAX_TOOL_ROUNDS; step++) {
+    const limit = input.quickReply ? 1 : MAX_TOOL_ROUNDS;
+    for (let step = 0; step <= limit; step++) {
       const body: Record<string, unknown> = { contents };
       if (input.systemPrompt.trim()) {
         body.systemInstruction = { parts: [{ text: input.systemPrompt }] };
@@ -57,9 +59,13 @@ export async function runGemini(input: ModelRunInput): Promise<ModelRunResult> {
           thinkingConfig: { thinkingBudget: mapGeminiThinkingBudget(input.reasoningEffort) },
         };
       }
+      if (input.quickReply) {
+        const budget = useThinking && input.reasoningEffort ? mapGeminiThinkingBudget(input.reasoningEffort) : 0;
+        body.generationConfig = { ...(body.generationConfig as object), maxOutputTokens: CHAT.output + budget };
+      }
       if (mode === "native") {
         body.tools = [{ google_search: {} }];
-      } else if (mode === "local" && step < MAX_TOOL_ROUNDS) {
+      } else if (mode === "local" && step < limit) {
         body.tools = GEMINI_LOCAL_TOOLS;
       }
 
@@ -227,7 +233,7 @@ export async function runGemini(input: ModelRunInput): Promise<ModelRunResult> {
         throw new Error(`Gemini 回答异常终止: ${finishReason}`);
       }
 
-      if (mode !== "local" || functionCalls.length === 0 || step >= MAX_TOOL_ROUNDS) {
+      if (mode !== "local" || functionCalls.length === 0 || step >= limit) {
         if (finishReason !== "STOP") {
           throw new Error(`Gemini 流未正常完成 (${finishReason || "missing finishReason"})`);
         }

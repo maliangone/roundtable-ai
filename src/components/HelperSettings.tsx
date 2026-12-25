@@ -1,3 +1,4 @@
+import { Brand } from "./Identity.tsx";
 import { useState } from "react";
 import { helpers, type HelperSettings } from "../../shared/helpers.ts";
 import { api, type Provider, type ReasoningEffort } from "../api.ts";
@@ -52,7 +53,7 @@ export function HelperPanel({ providers, value, refresh }: Props) {
         ...draft, profiles: [...draft.profiles.filter(x => x.providerId !== p.id), { providerId: p.id, model, effort }],
       });
       return <div key={p.id} className="grid items-center gap-2 sm:grid-cols-[1fr_2fr_1fr]">
-        <span className="font-medium">{p.name}</span>
+        <span className="font-medium"><Brand source={p} /> {p.name}</span>
         <ModelCombobox className="min-w-0" options={p.models} value={model} allowCustom
           defaultValue={p.defaultModel} onChange={m => update(m)} title={tr("小兵模型", "Helper model")} />
         <select className="min-w-0 rounded-lg border border-stone-200 bg-white p-2"

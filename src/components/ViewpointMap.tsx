@@ -1,3 +1,4 @@
+import { Brand, Avatar } from "./Identity.tsx";
 import { useState } from "react";
 import { ArrowUpRight, GitBranch, Lightbulb, MessageCircleQuestion, Plus, ThumbsUp, TriangleAlert } from "lucide-react";
 import { readMap, type Position } from "../../shared/map.ts";
@@ -24,12 +25,15 @@ export function ViewpointMap({ debate, turns, calls, jump, ask }: Props) {
   });
   if (!seats.length) return <p className="py-2 text-stone-500">{tr("等待首位发言…", "Waiting for the first speaker…")}</p>;
   const latest = current.at(-1)!;
-  const note = calls.findLast(c => c.kind === "host" && c.turnId === latest.id)?.result;
-  const map = readMap(note, seats.map(s => s.seat));
+  const note = calls.findLast(c => c.kind === "host" && c.roundNumber === latest.roundNumber && c.result);
+  const cutoff = current.findIndex(t => t.id === note?.turnId);
+  const snapshot = current.slice(0, cutoff + 1);
+  const map = readMap(note?.result, [...new Set(snapshot.map(t => t.anonymousLabel!.slice(-1)))]);
   const groups = new Map<string, { seat: string; t: Turn; pos: Position }[]>();
   for (const { seat, t } of seats) {
-    const pos: Position = map?.points.find(p => p.seat === seat) ?? {
-      seat, theme: "", point: t.stance?.summary || t.content, reason: t.stance?.disagreements.join(" · ") || "",
+    const updated = map && !snapshot.includes(t);
+    const pos: Position = (!updated && map?.points.find(p => p.seat === seat)) || {
+      seat, theme: updated ? tr("梳理后新发言", "New since review") : "", point: t.stance?.summary || t.content, reason: t.stance?.disagreements.join(" · ") || "",
       relation: "idea", target: "",
     };
     const key = pos.theme || tr("各席观点", "Positions");
@@ -52,6 +56,8 @@ export function ViewpointMap({ debate, turns, calls, jump, ask }: Props) {
       </select>
     </div>
     <div className="map-root">{map?.headline || debate.topic.slice(0, 120)}</div>
+    {map?.common && <p className="mb-1 break-words text-emerald-800">{tr("共同点", "Shared ground")} · {map.common}</p>}
+    {map?.open && <p className="mb-1 break-words text-amber-800">{tr("待解决", "Open")} · {map.open}</p>}
     <div className="map-branches" style={{ "--branches": Math.min(groups.size, 3) } as React.CSSProperties}>
       {[...groups].map(([theme, group]) => <section key={theme}>
         <h4>{theme}</h4>
@@ -61,7 +67,7 @@ export function ViewpointMap({ debate, turns, calls, jump, ask }: Props) {
             return <button key={seat} type="button" className="map-point" data-relation={pos.relation}
               onClick={() => jump(t.id, t.roundNumber)} title={tr("查看原话", "View speech")}>
               <span className="map-meta">
-                <b>{seat}</b><span className="truncate">{t.displayName}</span>
+                <Avatar label={seat} size={27} /><b>{seat}</b><Brand source={t} /><span className="truncate">{t.displayName}</span>
                 <small>R{t.roundNumber}</small><ArrowUpRight size={14} />
               </span>
               <span className="map-tag"><Icon size={13} />{label} {pos.target}</span>

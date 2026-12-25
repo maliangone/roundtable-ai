@@ -150,3 +150,24 @@ describe("runOpenAIChat adapter", () => {
     expect(notices[0]).toContain("自动降级");
   });
 });
+
+test("quick chat sets a provider output limit and stops offering tools after one step", async () => {
+  const payloads: Record<string, unknown>[] = [];
+  mockServer = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
+    payloads.push(await req.json() as Record<string, unknown>);
+    if (payloads.length === 1) return sseResponse([{ choices: [{ delta: { tool_calls: [{
+      index: 0, id: "t", type: "function", function: { name: "web_search", arguments: "{}" },
+    }] }, finish_reason: "tool_calls" }] }]);
+    return sseResponse([{ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] }]);
+  } });
+  await runOpenAIChat({
+    provider: { id: "a", name: "mock", kind: "api", protocol: "openai-chat", presetId: "deepseek",
+      baseUrl: `http://127.0.0.1:${mockServer.port}/v1`, apiKey: "", searchMode: "local", enabled: true,
+      models: ["mock"], defaultModel: "mock", extra: {}, createdAt: 0, updatedAt: 0 },
+    model: "mock", quickReply: true, systemPrompt: "sys", userPrompt: "hi", searchMode: "local",
+    searchSettings: DEFAULT_SETTINGS.search, signal: new AbortController().signal, onEvent: () => {},
+  });
+  expect(payloads.map(p => p.max_tokens)).toEqual([640, 640]);
+  expect(payloads[0].tools).toBeDefined();
+  expect(payloads[1].tools).toBeUndefined();
+});

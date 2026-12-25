@@ -1,3 +1,5 @@
+import { Brand, Avatar } from "./Identity.tsx";
+import { CHAT } from "../../shared/chat.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
@@ -37,7 +39,7 @@ import type {
 import { formatReasoningLabel, getReasoningOptionsFor } from "../reasoning.ts";
 import { useI18n } from "../i18n.tsx";
 import { DebateTrajectory } from "./DebateTrajectory.tsx";
-import { Avatar, ReadAloud, Studio } from "./Studio.tsx";
+import { ReadAloud, Studio } from "./Studio.tsx";
 import { MarkdownView } from "./MarkdownView.tsx";
 import { ModelCombobox } from "./ModelCombobox.tsx";
 import {
@@ -231,11 +233,11 @@ function TurnCard({
           ) : (
             <ChevronDown className="h-3.5 w-3.5 shrink-0 text-stone-400" />
           )}
-          {participant && <Avatar label={participant.anonymousLabel} />}
+          {participant && <Avatar label={participant.anonymousLabel} size={38} active={turn.status === "streaming"} />}
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="truncate text-sm font-semibold text-stone-900">
-                {turn.displayName}
+                <Brand source={turn} /> {turn.displayName}
               </span>
               {anonymousMode && turn.anonymousLabel && (
                 <span className="shrink-0 rounded bg-stone-100 px-1.5 py-0.5 text-[10px] font-medium text-stone-500">
@@ -669,8 +671,10 @@ export function DebateView({
     setTimeout(() => setCopied(false), 1800);
   }
 
+  const paused = !running && debate.studio?.quick && debate.status === "waiting_user";
+  const batchCount = turns.filter(t => t.roundNumber === debate.currentRound && t.participantId && t.roundType !== "synthesis").length;
   async function handleInterject() {
-    if (!interjectText.trim() || sending) return;
+    if ((!interjectText.trim() && !paused) || sending) return;
     setSending(true);
     try {
       const ok = await onInterject(interjectText.trim());
@@ -966,7 +970,7 @@ export function DebateView({
             {debate.status === "deadlock" && (
               <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-800">
                 <AlertTriangle className="h-3 w-3" />
-                {tr("有分歧", "Dispute")}
+                {debate.studio?.quick ? tr("已总结", "Summarized") : tr("有分歧", "Dispute")}
               </span>
             )}
             {debate.status === "error" && (
@@ -978,7 +982,7 @@ export function DebateView({
             {running && (
               <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-medium text-blue-800">
                 <Loader2 className="h-3 w-3 animate-spin" />
-                R{Math.max(debate.currentRound, 1)}/{debate.maxRounds}
+                {debate.studio?.quick ? batchCount + "/" + CHAT.turns : "R" + Math.max(debate.currentRound, 1) + "/" + debate.maxRounds}
               </span>
             )}
           </div>
@@ -1172,7 +1176,7 @@ export function DebateView({
                     title={tr(`${failed} 个模型失败`, `${failed} failed`)}
                   />
                 )}
-                {tr(`第 ${roundNum} 轮`, `R${roundNum}`)}
+                {debate.studio?.quick ? tr(`第 ${roundNum} 段`, `Chat ${roundNum}`) : tr(`第 ${roundNum} 轮`, `R${roundNum}`)}
               </button>
             );
           })}
@@ -1340,6 +1344,14 @@ export function DebateView({
 
       {/* Human moderator bar */}
       <footer className="shrink-0 border-t border-[#e8e5de] bg-white/90 px-5 py-2.5 backdrop-blur-md">
+        {debate.studio?.quick && (liveChat || paused) && <div className="mx-auto mb-1 flex max-w-[1440px] flex-wrap items-center gap-2 text-[11px] text-stone-600">
+          <span>{paused ? tr("已暂停 · 继续或点上方总结", "Paused · continue or summarize") : tr("点名", "Address")}</span>
+          {debate.participants.map(p => <button key={p.id} type="button" className="rounded-md border bg-white px-2 py-1"
+            title={p.displayName} onClick={() => {
+              setInterjectText(text => "@" + p.anonymousLabel.slice(-1) + " " + text.replace(/^@[A-J]\s*/i, ""));
+              interjectRef.current?.focus();
+            }}><Avatar label={p.anonymousLabel} size={20} /> @{p.anonymousLabel.slice(-1)}</button>)}
+        </div>}
         <div className="mx-auto flex max-w-[1440px] items-center gap-2">
           <input
             type="text"
@@ -1354,7 +1366,7 @@ export function DebateView({
             }}
             disabled={running && !liveChat}
             placeholder={
-              liveChat ? tr("加入快聊，下一位会看到你的话…", "Join in before the next speaker…") : running
+              paused ? tr("补充问题，或直接继续…", "Ask or continue…") : liveChat ? tr("加入快聊，下一位会看到你的话…", "Join in before the next speaker…") : running
                 ? tr("本轮进行中，结束后可插话…", "Round in progress…")
                 : tr("插话引导下一轮…", "Interject to steer next round…")
             }
@@ -1363,11 +1375,11 @@ export function DebateView({
           <button
             type="button"
             onClick={handleInterject}
-            disabled={(running && !liveChat) || sending || !interjectText.trim()}
+            disabled={(running && !liveChat) || sending || (!paused && !interjectText.trim())}
             className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-stone-900 px-3.5 py-2 text-xs font-medium text-white transition hover:bg-stone-800 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
           >
             {sending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-            {liveChat ? tr("插话", "Join") : tr("继续辩论", "Send")}
+            {paused && !interjectText.trim() ? tr("继续快聊", "Continue") : debate.studio?.quick ? tr("发送", "Send") : tr("继续辩论", "Send")}
           </button>
         </div>
       </footer>

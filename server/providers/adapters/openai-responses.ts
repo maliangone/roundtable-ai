@@ -1,3 +1,4 @@
+import { CHAT } from "../../../shared/chat.ts";
 import type { ModelRunInput, ModelRunResult, ReasoningEffort } from "../../types.ts";
 import { runOpenAIChat } from "./openai-chat.ts";
 import {
@@ -41,6 +42,7 @@ export async function runOpenAIResponses(input: ModelRunInput): Promise<ModelRun
         input: input.userPrompt,
         stream: true,
       };
+      if (input.quickReply) body.max_output_tokens = CHAT.output + 1024;
       if (useNativeSearch) {
         body.tools = [{ type: "web_search" }];
       }

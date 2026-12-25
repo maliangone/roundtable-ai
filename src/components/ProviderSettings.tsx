@@ -1,3 +1,4 @@
+import { Brand } from "./Identity.tsx";
 import { HelperPanel } from "./HelperSettings.tsx";
 import { useState } from "react";
 import {
@@ -375,6 +376,7 @@ export function ProviderSettings({
                         key={p.id}
                         className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-white px-2.5 py-1 text-[11px] shadow-xs"
                       >
+                        <Brand source={p} />
                         <span className="font-medium text-stone-700">
                           {p.name.replace(/\s*\(本机订阅\)/, "")}:
                         </span>
@@ -777,7 +779,7 @@ export function ProviderSettings({
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div>
                               <div className="flex items-center gap-2">
-                                <span className="text-sm font-medium text-stone-900">{p.name}</span>
+                                <span className="text-sm font-medium text-stone-900"><Brand source={p} /> {p.name}</span>
                                 <span className="rounded bg-stone-100 px-1.5 py-0.5 font-mono text-[10px] text-stone-600">
                                   {p.protocol}
                                 </span>

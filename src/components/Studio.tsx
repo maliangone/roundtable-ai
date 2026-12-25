@@ -5,11 +5,6 @@ import { Square, Volume2 } from "lucide-react";
 import { api, type Debate, type Turn } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
 
-export function Avatar({ label }: { label: string }) {
-  const index = Math.max(0, label.slice(-1).toUpperCase().charCodeAt(0) - 65);
-  return <span className="text-xl" aria-hidden>{Array.from("🦊🐼🐯🐸🐨🐵🐰🐱🐶🦁")[index % 10] ?? "🤖"}</span>;
-}
-
 export function ReadAloud({ text }: { text: string }) {
   const { tr } = useI18n();
   const [playing, setPlaying] = useState(false);
@@ -108,7 +103,7 @@ export function Studio({ debate, turns, running, jump, ask, mapVersion }: {
             <b>R{round}</b>
             <div className="flex min-w-0 flex-1 gap-1">
               {debate.participants.map(p => {
-                const t = seats.find(s => s.participantId === p.id);
+                const t = seats.findLast(s => s.participantId === p.id);
                 const color = !t ? "bg-stone-100" : t.status === "error" ? "bg-rose-100" :
                   t.status === "streaming" ? "animate-pulse bg-sky-100" :
                   t.stance?.disagreements.length ? "bg-amber-100" : "bg-emerald-100";
@@ -118,7 +113,7 @@ export function Studio({ debate, turns, running, jump, ask, mapVersion }: {
                 </button>;
               })}
             </div>
-            <span>{seats.filter(t => t.status === "done").length}/{debate.participants.length}</span>
+            <span>{seats.filter(t => t.status === "done").length}/{debate.studio?.quick ? 6 : debate.participants.length}</span>
           </div>
           {disputes.length > 0 && <details className="mt-1 text-amber-800">
             <summary className="cursor-pointer">{tr("未决分歧", "Open disputes")} · {disputes.length}</summary>

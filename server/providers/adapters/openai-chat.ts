@@ -1,3 +1,4 @@
+import { CHAT } from "../../../shared/chat.ts";
 import type { ModelRunInput, ModelRunResult, ReasoningEffort } from "../../types.ts";
 import { executeLocalTool, OPENAI_CHAT_TOOLS } from "../../search/index.ts";
 import {
@@ -48,7 +49,8 @@ export async function runOpenAIChat(input: ModelRunInput): Promise<ModelRunResul
   }
 
   try {
-    for (let step = 0; step <= MAX_TOOL_ROUNDS; step++) {
+    const limit = input.quickReply ? 1 : MAX_TOOL_ROUNDS;
+    for (let step = 0; step <= limit; step++) {
       const headers: Record<string, string> = {
         "Content-Type": "application/json",
       };
@@ -61,13 +63,17 @@ export async function runOpenAIChat(input: ModelRunInput): Promise<ModelRunResul
         messages,
         stream: true,
       };
+      if (input.quickReply) {
+        const key = input.provider.presetId === "openai" ? "max_completion_tokens" : "max_tokens";
+        body[key] = CHAT.output + (input.reasoningEffort ? 1024 : 0);
+      }
       if (useStreamOptions) {
         body.stream_options = { include_usage: true };
       }
       if (useReasoning && input.reasoningEffort) {
         body.reasoning_effort = mapChatReasoningEffort(input.reasoningEffort);
       }
-      if (useTools && step < MAX_TOOL_ROUNDS) {
+      if (useTools && step < limit) {
         body.tools = OPENAI_CHAT_TOOLS;
         body.tool_choice = "auto";
       }
@@ -209,7 +215,7 @@ export async function runOpenAIChat(input: ModelRunInput): Promise<ModelRunResul
         throw new Error("模型流在返回结束标记前中断（响应可能不完整）");
       }
 
-      if (pendingCalls.length === 0 || !useTools || step >= MAX_TOOL_ROUNDS) {
+      if (pendingCalls.length === 0 || !useTools || step >= limit) {
         // On final answer, require stop (never accept tool_calls with zero executable calls as a finished answer)
         if (finishReason !== "stop") {
           throw new Error(`模型未正常结束 (${finishReason || "missing finish_reason"})`);

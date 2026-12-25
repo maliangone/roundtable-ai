@@ -402,6 +402,8 @@ export const api = {
   }) => req<{ debate: Debate }>("/api/debates", { method: "POST", body: JSON.stringify(body) }),
   deleteDebate: (id: string) =>
     req<{ ok: boolean }>(`/api/debates/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  resume: (id: string) =>
+    req<{ ok: boolean }>(`/api/debates/${encodeURIComponent(id)}/resume`, { method: "POST" }),
   interject: (id: string, message: string, extraRounds = 1) =>
     req<{ ok: boolean; turn: Turn }>(`/api/debates/${encodeURIComponent(id)}/interject`, {
       method: "POST",
