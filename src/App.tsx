@@ -1,3 +1,4 @@
+import { Menu, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   api,
@@ -24,6 +25,7 @@ import { useI18n } from "./i18n.tsx";
 
 export default function App() {
   const { locale, tr } = useI18n();
+  const [menu, setMenu] = useState(false);
   const [providers, setProviders] = useState<Provider[]>([]);
   const [presets, setPresets] = useState<Preset[]>([]);
   const [discovery, setDiscovery] = useState<DiscoveryResult | null>(null);
@@ -38,6 +40,7 @@ export default function App() {
   const [running, setRunning] = useState(false);
   const [synthesisStale, setSynthesisStale] = useState(false);
   const [notices, setNotices] = useState<Record<string, string[]>>({});
+  const [mapVersion, setMapVersion] = useState(0);
   const [streamKey, setStreamKey] = useState(0);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -225,6 +228,7 @@ export default function App() {
       setNotices((prev) => ({ ...prev, [turnId]: [...(prev[turnId] ?? []), message] }));
     });
 
+    es.addEventListener("map_updated", () => setMapVersion(v => v + 1));
     es.addEventListener("turn_done", (e) => {
       const data = parse(e as MessageEvent);
       const turn = data.turn as Turn | undefined;
@@ -346,6 +350,7 @@ export default function App() {
     topic: string;
     context?: string;
     maxRounds: number;
+    studio?: { maskIdentities?: boolean; quick?: boolean; host?: boolean; scoring?: boolean; workerId?: string; workerModel?: string; audit?: boolean };
     anonymousMode: boolean;
     searchMode: SearchMode;
     projectId?: string | null;
@@ -370,7 +375,9 @@ export default function App() {
     const targetId = activeDebateId;
     if (!targetId) return false;
     try {
-      await api.interject(targetId, message, 1);
+      if (!message && activeDebate?.studio?.quick) await api.resume(targetId);
+      else await api.interject(targetId, message, 1);
+      if (running && activeDebate?.studio?.quick) return true;
       if (activeDebateIdRef.current === targetId) {
         setRunning(true);
         setStreamKey((k) => k + 1);
@@ -408,6 +415,7 @@ export default function App() {
       context: d.context,
       maxRounds: d.maxRounds,
       anonymousMode: d.anonymousMode,
+      maskIdentities: d.studio?.maskIdentities,
       searchMode: d.searchMode,
       projectId: d.projectId,
       useProjectMemory: d.useProjectMemory,
@@ -454,8 +462,8 @@ export default function App() {
     } catch (err) {
       showToast(
         tr(
-          `总结启动失败：${err instanceof Error ? err.message : String(err)}`,
-          `Failed to start synthesis: ${err instanceof Error ? err.message : String(err)}`
+          activeDebate?.studio?.maskIdentities ? "总结启动失败，匿名展示已隐藏详情。" : `总结启动失败：${err instanceof Error ? err.message : String(err)}`,
+          activeDebate?.studio?.maskIdentities ? "Failed to start synthesis. Details hidden." : `Failed to start synthesis: ${err instanceof Error ? err.message : String(err)}`
         )
       );
     }
@@ -561,13 +569,25 @@ export default function App() {
   const isMatchedDebate = Boolean(activeDebateId && activeDebate && activeDebate.id === activeDebateId);
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[#f7f6f2] text-stone-900">
+    <div className="app-shell flex h-dvh w-full flex-col overflow-hidden bg-[#f7f6f2] text-stone-900 md:flex-row"
+      onKeyDown={e => { if (e.key === "Escape") setMenu(false); }}>
+      <div className="flex shrink-0 items-center gap-2 border-b border-stone-200 bg-white px-2 md:hidden">
+        <button type="button" aria-expanded={menu} aria-controls="navigation"
+          aria-label={tr("讨论菜单", "Discussion menu")} onClick={() => setMenu(!menu)}
+          className="grid size-11 place-items-center rounded-lg">
+          {menu ? <X size={20} /> : <Menu size={20} />}
+        </button>
+        <strong className="text-sm">Roundtable AI</strong>
+        <button type="button" className="ml-auto min-h-11 px-2 text-sm"
+          onClick={() => { setMenu(false); openSettings("subscriptions"); }}>{tr("设置", "Settings")}</button>
+      </div>
+      <div id="navigation" className={`${menu ? "block" : "hidden"} min-h-0 overflow-y-auto md:block md:shrink-0`}>
       <Sidebar
         debates={debates}
         projects={projects}
         activeProjectId={activeProjectId}
         activeId={activeDebateId}
-        discovery={discovery}
+        discovery={activeDebateId && (!isMatchedDebate || activeDebate?.studio?.maskIdentities) ? null : discovery}
         providers={providers}
         onSelectProject={(id) => {
           setActiveProjectId(id);
@@ -576,21 +596,24 @@ export default function App() {
           const p = await handleCreateProject(name);
           setActiveProjectId(p.id);
         }}
-        onOpenProjectKb={(id) => setKbProjectId(id)}
+        onOpenProjectKb={(id) => { setMenu(false); setKbProjectId(id); }}
         onSelect={(id) => {
+          setMenu(false);
           setActiveDebateId(id);
           setStreamKey((k) => k + 1);
         }}
         onNew={() => {
+          setMenu(false);
           setComposerDraft(null);
           setActiveDebateId(null);
         }}
         onDelete={handleDelete}
-        onOpenSettings={openSettings}
+        onOpenSettings={(tab) => { setMenu(false); openSettings(tab); }}
         onShutdown={handleShutdown}
       />
+      </div>
 
-      <main className="relative flex-1 overflow-hidden">
+      <main className={`relative min-h-0 min-w-0 flex-1 overflow-hidden ${menu ? "hidden md:block" : ""}`}>
         {activeDebateId ? (
           isMatchedDebate && activeDebate ? (
             <DebateView
@@ -601,6 +624,7 @@ export default function App() {
               turns={turns}
               running={running}
               synthesisStale={synthesisStale}
+              mapVersion={mapVersion}
               notices={notices}
               onOpenProjectKb={(id) => setKbProjectId(id)}
               onInterject={handleInterject}

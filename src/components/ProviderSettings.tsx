@@ -1,3 +1,5 @@
+import { Brand } from "./Identity.tsx";
+import { HelperPanel } from "./HelperSettings.tsx";
 import { useState } from "react";
 import {
   CheckCircle2,
@@ -287,7 +289,7 @@ export function ProviderSettings({
   const apiProviders = providers.filter((p) => p.kind === "api");
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/40 p-4 backdrop-blur-[2px]">
+    <div className="settings-overlay fixed inset-0 z-50 flex items-center justify-center bg-stone-900/40 sm:p-4 backdrop-blur-[2px]">
       <div className="flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-stone-200 px-6 py-4">
           <div>
@@ -352,6 +354,7 @@ export function ProviderSettings({
             </div>
           )}
 
+          {tab === "subscriptions" && <HelperPanel providers={providers} value={settings?.helpers} refresh={onRefresh} />}
           {tab !== "search" && providers.some((p) => p.enabled) && (
             <div className="mb-5 rounded-xl border border-emerald-200/80 bg-emerald-50/40 px-4 py-3">
               <div className="mb-2 flex items-center justify-between gap-2">
@@ -373,6 +376,7 @@ export function ProviderSettings({
                         key={p.id}
                         className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-white px-2.5 py-1 text-[11px] shadow-xs"
                       >
+                        <Brand source={p} />
                         <span className="font-medium text-stone-700">
                           {p.name.replace(/\s*\(本机订阅\)/, "")}:
                         </span>
@@ -775,7 +779,7 @@ export function ProviderSettings({
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div>
                               <div className="flex items-center gap-2">
-                                <span className="text-sm font-medium text-stone-900">{p.name}</span>
+                                <span className="text-sm font-medium text-stone-900"><Brand source={p} /> {p.name}</span>
                                 <span className="rounded bg-stone-100 px-1.5 py-0.5 font-mono text-[10px] text-stone-600">
                                   {p.protocol}
                                 </span>

@@ -3,6 +3,7 @@
 Local multi-model AI roundtable for **structured debate, web-grounded cross-examination, and honest consensus synthesis**.
 
 [English](README.md) · [简体中文](README.zh-CN.md)
+[Short chat, live map, speech credits and shared helpers, context audit (Chinese)](docs/studio.md)
 
 ---
 

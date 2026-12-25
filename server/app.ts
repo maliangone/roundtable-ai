@@ -1,3 +1,5 @@
+import { leaders, scoreTable, type ChairCall } from "../shared/credits.ts";
+import { callDetail, listCalls } from "./debate/studio.ts";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -85,6 +87,14 @@ const updateProviderSchema = createProviderSchema.partial().extend({
 });
 
 const updateSettingsSchema = z.object({
+  helpers: z.object({
+    selection: z.string().trim().min(1).max(80),
+    profiles: z.array(z.object({
+      providerId: z.string().min(1).max(80),
+      model: z.string().trim().min(1).max(160).optional(),
+      effort: reasoningEffortSchema,
+    })).max(32),
+  }).optional(),
   search: z
     .object({
       backend: z.enum(["ddg", "tavily", "brave", "exa", "searxng"]).optional(),
@@ -102,6 +112,15 @@ const updateSettingsSchema = z.object({
 const createDebateSchema = z.object({
   topic: z.string().min(2, "请输入讨论议题").max(4000),
   context: z.string().max(16000).optional(),
+  studio: z.object({
+    maskIdentities: z.boolean().optional(),
+    quick: z.boolean().optional(),
+    scoring: z.boolean().optional(),
+    host: z.boolean().optional(),
+    workerId: z.string().min(1).optional(),
+    workerModel: z.string().trim().min(1).max(160).optional(),
+    audit: z.boolean().optional(),
+  }).optional(),
   maxRounds: z.number().int().min(2).max(6).default(3),
   anonymousMode: z.boolean().default(true),
   searchMode: searchModeSchema.default("auto"),
@@ -448,6 +467,7 @@ export function createApp(opts?: {
             : current.search.exaApiKey,
         searxngUrl: d.search?.searxngUrl ?? current.search.searxngUrl,
       },
+      helpers: d.helpers ?? current.helpers,
       defaultMaxRounds: d.defaultMaxRounds ?? current.defaultMaxRounds,
       defaultAnonymousMode: d.defaultAnonymousMode ?? current.defaultAnonymousMode,
       defaultSearchMode: (d.defaultSearchMode as SearchMode | undefined) ?? current.defaultSearchMode,
@@ -646,6 +666,31 @@ export function createApp(opts?: {
     }
   });
 
+  app.get("/api/debates/:id/calls", (c) => {
+    c.header("Cache-Control", "no-store");
+    const debate = getDebateById(c.req.param("id"));
+    if (!debate) return c.json({ error: "未找到该讨论" }, 404);
+    const rows = listCalls(debate.id, true) as Array<Record<string, unknown>>;
+    return c.json(
+      debate.studio?.maskIdentities ? rows.map((r) => ({ ...r, model: "" })) : rows
+    );
+  });
+
+  app.get("/api/debates/:id/calls/:callId", (c) => {
+    c.header("Cache-Control", "no-store");
+    const debate = getDebateById(c.req.param("id"));
+    if (!debate) return c.json({ error: "未找到该讨论" }, 404);
+    if (debate.studio?.maskIdentities) {
+      return c.json({ error: "匿名展示已隐藏调用详情" }, 403);
+    }
+    const callId = Number(c.req.param("callId"));
+    if (!Number.isSafeInteger(callId) || callId <= 0) {
+      return c.json({ error: "无效的调用 ID" }, 400);
+    }
+    const row = callDetail(debate.id, callId);
+    return row ? c.json(row) : c.json({ error: "Call not found" }, 404);
+  });
+
   app.get("/api/debates/:id", (c) => {
     const debate = getDebateById(c.req.param("id"));
     if (!debate) return c.json({ error: "未找到该讨论" }, 404);
@@ -745,6 +790,15 @@ export function createApp(opts?: {
     });
   });
 
+  app.post("/api/debates/:id/resume", (c) => {
+    try {
+      debateManager.resumeChat(c.req.param("id"));
+      return c.json({ ok: true });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
   app.post("/api/debates/:id/interject", async (c) => {
     const id = c.req.param("id");
     const parsed = interjectSchema.safeParse(await c.req.json().catch(() => null));
@@ -815,6 +869,7 @@ export function createApp(opts?: {
     const turns = listTurnsByDebate(debate.id);
 
     const isEn = debate.language === "en";
+    const hidden = debate.studio?.maskIdentities;
     const lines: string[] = [];
     lines.push(`# ${debate.title}`);
     lines.push("");
@@ -824,7 +879,7 @@ export function createApp(opts?: {
       `- **${isEn ? "Participants" : "参会模型"}**: ${debate.participants
         .map(
           (p) =>
-            `${p.displayName} (${p.model})${
+            hidden ? p.anonymousLabel : `${p.displayName} (${p.model})${
               p.reasoningEffort ? ` [${isEn ? "Reasoning" : "推理"}: ${p.reasoningEffort}]` : ""
             }${p.roleHint ? ` [${p.roleHint}]` : ""}`
         )
@@ -840,6 +895,17 @@ export function createApp(opts?: {
         isEn ? "en-US" : "zh-CN"
       )}`
     );
+    if (debate.studio?.scoring && ["consensus", "deadlock"].includes(debate.status)) {
+      const rows = scoreTable(debate, turns, listCalls(debate.id, true) as ChairCall[]);
+      const best = leaders(rows);
+      lines.push("", isEn ? "## Best debater" : "## 最佳辩手",
+        best.length ? best.map(r => (hidden ? r.p.anonymousLabel : r.seat + " · " + r.p.displayName) + " · " + r.average + "%").join(" / ")
+          : isEn ? "Insufficient ratings" : "评分未齐，暂不评选", "");
+      for (const r of rows) {
+        lines.push(`- ${hidden ? r.p.anonymousLabel : r.seat + " · " + r.p.displayName} · ${r.average === null ? "—" : r.average + "%"} (${r.count}/${r.entries.length})`);
+      }
+      lines.push("");
+    }
     const modelTurns = turns.filter(
       (t) => t.roundType === "opening" || t.roundType === "debate" || t.roundType === "synthesis"
     );
@@ -934,7 +1000,7 @@ export function createApp(opts?: {
       const headerCols = [
         isEn ? "Participant" : "参与者",
         ...modelRounds.map((r) =>
-          r === 1
+          debate.studio?.quick ? `R${r}` : r === 1
             ? isEn
               ? "Round 1 (Blind)"
               : "第 1 轮 (盲答)"
@@ -976,7 +1042,7 @@ export function createApp(opts?: {
             ? `${isEn ? "Proposal" : "独立提案"}${searchTag}`
             : `${stanceLabel(turn.stance?.status)}${searchTag}`;
         });
-        lines.push(`| ${p.displayName} (${p.model}) | ${cells.join(" | ")} |`);
+        lines.push(`| ${hidden ? p.anonymousLabel : p.displayName + " (" + p.model + ")"} | ${cells.join(" | ")} |`);
       }
       lines.push("");
     }
@@ -992,7 +1058,7 @@ export function createApp(opts?: {
       if (t.roundNumber !== currentRound) {
         currentRound = t.roundNumber;
         lines.push(
-          currentRound === 1
+          debate.studio?.quick ? `### R${currentRound}` : currentRound === 1
             ? isEn
               ? `### Round 1 · Blind Opening`
               : `### 第 1 轮 · 独立盲答`
@@ -1009,13 +1075,13 @@ export function createApp(opts?: {
         lines.push("");
         continue;
       }
-      const label = t.anonymousLabel
+      const label = hidden ? t.anonymousLabel ?? "—" : t.anonymousLabel
         ? `${t.displayName} (${t.model}) · ${t.anonymousLabel}`
         : `${t.displayName} (${t.model})`;
       lines.push(`#### ${label}`);
       lines.push("");
       if (t.status === "error") {
-        lines.push(`*${isEn ? "Error" : "错误"}: ${t.errorMessage || (isEn ? "Unknown error" : "未知错误")}*`);
+        lines.push(`*${isEn ? "Error" : "错误"}: ${(!hidden && t.errorMessage) || (isEn ? "Unknown error" : "未知错误")}*`);
       } else {
         lines.push(t.content);
       }

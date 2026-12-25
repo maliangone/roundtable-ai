@@ -216,7 +216,7 @@ describe("Reliability & audit fixes", () => {
       if (input.systemPrompt.includes("首席综合官")) {
         return { text: "Summary", toolEvents: [], citations: [] };
       }
-      seenPrompts[input.provider.id]?.push(input.systemPrompt);
+      seenPrompts[input.provider.id]?.push(input.systemPrompt + input.userPrompt);
       if (input.systemPrompt.includes("独立盲答")) {
         return { text: "ok", toolEvents: [], citations: [] };
       }

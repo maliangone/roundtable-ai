@@ -89,7 +89,7 @@ describe("Codex gpt-6.3-astra review regression fixes", () => {
       if (input.systemPrompt.includes("首席综合官")) {
         return { text: "Summary", toolEvents: [], citations: [] };
       }
-      if (input.provider.id === "p3" && input.systemPrompt.includes("第 2 轮")) {
+      if (input.provider.id === "p3" && input.userPrompt.includes("当前是第 2 轮")) {
         throw new Error("p3 timeout");
       }
       if (input.systemPrompt.includes("独立盲答")) {

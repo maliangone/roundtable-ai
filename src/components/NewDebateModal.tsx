@@ -1,3 +1,5 @@
+import { Brand, Avatar } from "./Identity.tsx";
+import { helpers } from "../../shared/helpers.ts";
 import { useEffect, useState } from "react";
 import {
   ChevronDown,
@@ -22,6 +24,7 @@ export interface DebateDraft {
   context?: string;
   maxRounds?: number;
   anonymousMode?: boolean;
+  maskIdentities?: boolean;
   searchMode?: SearchMode;
   projectId?: string | null;
   useProjectMemory?: boolean;
@@ -92,6 +95,7 @@ interface NewDebateProps {
     topic: string;
     context?: string;
     maxRounds: number;
+    studio?: { maskIdentities?: boolean; quick?: boolean; host?: boolean; scoring?: boolean; workerId?: string; workerModel?: string; audit?: boolean };
     anonymousMode: boolean;
     searchMode: SearchMode;
     projectId?: string | null;
@@ -136,9 +140,18 @@ export function NewDebateComposer({
   const [useProjectMemory, setUseProjectMemory] = useState(initialDraft?.useProjectMemory ?? true);
   const [creatingProj, setCreatingProj] = useState(false);
   const [newProjName, setNewProjName] = useState("");
+  const [quick, setQuick] = useState(false);
+  const [scoring, setScoring] = useState(true);
+  const [hostChoice, setHost] = useState<boolean>();
+  const host = hostChoice ?? quick;
+  const [workerOverride, setWorkerOverride] = useState("");
+  const [audit, setAudit] = useState(false);
+  const workerId = workerOverride || settings?.helpers?.selection || "off";
+  const available = helpers(providers, "auto");
   const [maxRounds, setMaxRounds] = useState(
     Math.min(Math.max(initialDraft?.maxRounds ?? settings?.defaultMaxRounds ?? 3, 2), 6)
   );
+  const [maskIdentities, setMaskIdentities] = useState(initialDraft?.maskIdentities ?? false);
   const [anonymousMode, setAnonymousMode] = useState(
     initialDraft?.anonymousMode ?? settings?.defaultAnonymousMode ?? true
   );
@@ -176,6 +189,7 @@ export function NewDebateComposer({
     setProjectId(initialDraft.projectId ?? "");
     if (initialDraft.useProjectMemory !== undefined) setUseProjectMemory(initialDraft.useProjectMemory);
     if (initialDraft.maxRounds) setMaxRounds(Math.min(Math.max(initialDraft.maxRounds, 2), 6));
+    setMaskIdentities(initialDraft.maskIdentities ?? false);
     if (initialDraft.anonymousMode !== undefined) setAnonymousMode(initialDraft.anonymousMode);
     if (initialDraft.searchMode) setSearchMode(initialDraft.searchMode);
     setCustomSynthKey(
@@ -361,7 +375,8 @@ export function NewDebateComposer({
         topic: topic.trim(),
         context: context.trim() || undefined,
         maxRounds,
-        anonymousMode,
+        studio: { maskIdentities, quick, host, scoring: scoring && (!quick || host), workerId, audit },
+        anonymousMode: maskIdentities || anonymousMode,
         searchMode,
         projectId: projectId || null,
         useProjectMemory: projectId ? useProjectMemory : false,
@@ -390,7 +405,7 @@ export function NewDebateComposer({
           : tr("关闭联网", "No search");
 
   return (
-    <div className="h-full w-full overflow-y-auto px-6 py-8 lg:px-10">
+    <div className="h-full w-full overflow-y-auto px-2 py-3 sm:px-6 sm:py-8 lg:px-10">
       <div className="mx-auto flex w-full max-w-[1120px] flex-col">
         <div className="mb-5">
           <h2 className="text-xl font-semibold tracking-tight text-stone-900">
@@ -398,7 +413,7 @@ export function NewDebateComposer({
           </h2>
         </div>
 
-        <div className="space-y-5 rounded-2xl border border-[#e6e3db] bg-white p-6 shadow-[0_4px_24px_rgba(28,25,23,0.04)] animate-fade-in">
+        <div className="space-y-5 rounded-2xl border border-[#e6e3db] bg-white p-3 sm:p-6 shadow-[0_4px_24px_rgba(28,25,23,0.04)] animate-fade-in">
           {/* Topic hero input */}
           <div>
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -508,6 +523,7 @@ export function NewDebateComposer({
                           key={slot.key}
                           className="flex flex-wrap items-center gap-2 rounded-xl border border-stone-200 bg-stone-50/80 px-3 py-2"
                         >
+                          <Avatar label={String.fromCharCode(65 + idx)} size={28} />
                           <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-stone-900 text-[11px] font-semibold text-white">
                             {String.fromCharCode(65 + idx)}
                           </span>
@@ -515,7 +531,7 @@ export function NewDebateComposer({
                             className="min-w-[110px] max-w-[155px] truncate text-xs font-medium text-stone-800"
                             title={p.name}
                           >
-                            {cleanName}
+                            <Brand source={{...p, model: slot.model}} /> {cleanName}
                           </span>
                           <ModelCombobox
                             value={slot.model}
@@ -524,9 +540,9 @@ export function NewDebateComposer({
                             allowCustom
                             onChange={(m) => updateSlotModel(slot.key, m)}
                             placeholder={tr("搜索或输入模型…", "Search model…")}
-                            className="min-w-[180px] flex-1"
+                            className="min-w-0 basis-full sm:min-w-[180px] sm:flex-1"
                           />
-                          {reasoningOpts.levels.length > 0 && (
+                          {!quick && reasoningOpts.levels.length > 0 && (
                             <select
                               value={slot.reasoningEffort ?? ""}
                               onChange={(e) =>
@@ -581,7 +597,7 @@ export function NewDebateComposer({
                         onClick={() => addParticipant(p)}
                         className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1 text-xs font-medium text-emerald-800 transition hover:bg-emerald-100 cursor-pointer"
                       >
-                        <Plus className="h-3 w-3" />
+                        <Plus className="h-3 w-3" /><Brand source={p} />
                         {p.name.replace(/\s*\(本机订阅\)/, "")}
                       </button>
                     ))}
@@ -592,7 +608,7 @@ export function NewDebateComposer({
                         onClick={() => addParticipant(p)}
                         className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-xs font-medium text-stone-700 transition hover:bg-stone-100 cursor-pointer"
                       >
-                        <Plus className="h-3 w-3" />
+                        <Plus className="h-3 w-3" /><Brand source={p} />
                         {p.name}
                       </button>
                     ))}
@@ -621,8 +637,39 @@ export function NewDebateComposer({
                 />
               </div>
 
+              <div className="grid gap-2 rounded-xl border border-stone-200 p-3 text-xs text-stone-700">
+                <label><input type="checkbox" checked={host} onChange={e => setHost(e.target.checked)} /> {quick ? tr("总结模型兼任主持，第 5 次发言后梳理共同点和分歧", "Use judge as chair after five replies") : tr("总结模型兼任主持，每轮额外调用一次，更新观点图并追问", "Use judge as host. One extra call per round for the map and follow-up.")}</label>
+                {scoring && (!quick || host) && <p className="text-stone-500">{quick
+                  ? tr("每席每段最多 " + Math.ceil(6 / Math.max(2, selected.length)) + " 次，每次 200 字。手动总结时主持按需补评，每次最多 12 条。", "Up to " + Math.ceil(6 / Math.max(2, selected.length)) + " replies per seat, 200 characters each. Summarizing grades pending speeches in batches of 12.")
+                  : tr("每席每轮一次，计分时每次最多 800 字。按平均积分评选最佳辩手。", "One turn per seat per round. Scored speeches are capped at 800 characters. Highest average earns best debater.")}</p>}
+                <label><input type="checkbox" checked={scoring && (!quick || host)} disabled={quick && !host}
+                  onChange={e => setScoring(e.target.checked)} /> {quick
+                    ? tr("快聊仅由主持评分，需开启主持", "Chat ratings require the chair")
+                    : tr("发言评分 · 下一轮席位互评，开启主持后加入主持分", "Speech credits · next-round peer ratings plus optional chair ratings")}</label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label>{tr("本场共享小兵", "Helper for this debate")}
+                    <select className="mx-2 rounded-lg border border-stone-200 bg-white p-1.5"
+                      value={workerId} onChange={e => setWorkerOverride(e.target.value)}>
+                      <option value="off">{tr("关闭", "Off")}</option>
+                      <option value="auto">{tr("自动选择", "Automatic")}</option>
+                      {available.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                      {workerId !== "auto" && workerId !== "off" && !available.some(p => p.id === workerId) &&
+                        <option value={workerId}>{tr("不可用", "Unavailable")}</option>}
+                    </select>
+                  </label>
+                  <button type="button" className="text-blue-700" onClick={() => onOpenSettings("subscriptions")}>
+                    {tr("设置小兵模型与思考深度", "Configure model and effort")}
+                  </button>
+                  {workerId === "auto" && <span>{tr("失败会转交其他已启用的 CLI，可能额外计费。", "Fallback shares tasks with other enabled CLIs and may incur charges.")}</span>}
+                </div>
+                <label><input type="checkbox" checked={audit} onChange={e => setAudit(e.target.checked)} /> {tr("上下文审计 · 本地明文保存提示词和工具回复，删除讨论时清除", "Audit context · save prompts and helper replies locally in plaintext until debate deletion")}</label>
+              </div>
+
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div>
+                {quick ? <p className="text-xs leading-5 text-stone-600">{tr(
+                  "快聊优先低推理深度。每段最多 6 次发言、2 次小兵执行，插话不加轮，暂停后可继续或总结。",
+                  "Chat prefers low effort. Up to 6 turns and 2 helper attempts per batch. Interjections do not extend it. Continue or summarize when paused."
+                )}</p> : <div>
                   <label className="mb-1 block text-xs font-medium text-stone-600">
                     {tr("最大轮数", "Max Rounds")}
                   </label>
@@ -637,7 +684,7 @@ export function NewDebateComposer({
                     <option value={5}>{tr("5 轮", "5 rounds")}</option>
                     <option value={6}>{tr("6 轮", "6 rounds")}</option>
                   </select>
-                </div>
+                </div>}
 
                 <div>
                   <label className="mb-1 flex items-center gap-1 text-xs font-medium text-stone-600">
@@ -660,13 +707,21 @@ export function NewDebateComposer({
                   <label className="flex items-center gap-2 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs text-stone-700 cursor-pointer">
                     <input
                       type="checkbox"
-                      checked={anonymousMode}
+                      checked={maskIdentities || anonymousMode} disabled={maskIdentities}
                       onChange={(e) => setAnonymousMode(e.target.checked)}
                       className="h-3.5 w-3.5 accent-stone-900"
                     />
                     <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-                    {tr("匿名互评", "Anonymous")}
+                    {tr("匿名互评", "Anonymous reviews")}
                   </label>
+                  <label className="mt-1 flex items-center gap-2 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs">
+                    <input type="checkbox" checked={maskIdentities} onChange={e => setMaskIdentities(e.target.checked)} />
+                    <Brand source={{}} hidden size={20}/>{tr("匿名展示", "Hide identities")}
+                  </label>
+                  {maskIdentities && <small className="text-stone-500">{tr(
+                    "讨论页和导出隐藏模型标识。正文、配置和本地记录仍可能透露身份。",
+                    "Hides model labels in the discussion and export. Text, settings and local records may reveal identities."
+                  )}</small>}
                 </div>
               </div>
 
@@ -712,7 +767,7 @@ export function NewDebateComposer({
                   <select
                     value={projectId}
                     onChange={(e) => setProjectId(e.target.value)}
-                    className="min-w-[200px] flex-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs text-stone-800 focus:border-stone-400 focus:outline-none"
+                    className="min-w-0 basis-full sm:min-w-[200px] sm:flex-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs text-stone-800 focus:border-stone-400 focus:outline-none"
                   >
                     <option value="">{tr("独立讨论（不归属项目）", "No project")}</option>
                     {projects.map((p) => (
@@ -782,7 +837,7 @@ export function NewDebateComposer({
                         }
                       }}
                       placeholder={tr("搜索总结模型…", "Search judge…")}
-                      className="min-w-[200px] flex-1"
+                      className="min-w-0 basis-full sm:min-w-[200px] sm:flex-1"
                     />
                     {pickedOpt && synthReasoningOpts.levels.length > 0 && (
                       <select
@@ -846,9 +901,13 @@ export function NewDebateComposer({
                   <ChevronDown className="h-3.5 w-3.5" />
                 )}
               </button>
+              <button type="button" aria-pressed={quick} onClick={() => setQuick(!quick)}
+                className="rounded-lg border border-stone-200 px-3 py-1.5 text-xs aria-pressed:bg-sky-100">
+                {quick ? tr("✓ 快聊 · 按需发言 ≤200 字", "✓ Chat · ≤200 chars") : tr("切换到快聊", "Switch to chat")}
+              </button>
               <span className="text-[11px] text-stone-500">
-                {tr(`${maxRounds} 轮`, `${maxRounds}R`)} · {searchLabel}
-                {anonymousMode ? ` · ${tr("匿名", "Anon")}` : ""}
+                {quick ? tr("最多 6 次发言后暂停", "Pause after up to 6 replies") : tr(`${maxRounds} 轮`, `${maxRounds}R`)} · {searchLabel}
+                {maskIdentities ? tr(" · 匿名展示", " · Hidden") : anonymousMode ? ` · ${tr("匿名", "Anon")}` : ""}
               </span>
               {selectedProject && (
                 <span className="rounded-md border border-emerald-200 bg-emerald-50/70 px-2 py-0.5 text-[11px] text-emerald-800">

@@ -1,5 +1,13 @@
+import { chatMemory, seatId } from "./chat.ts";
+import { rubric } from "./rubric.ts";
+import { compact } from "./studio.ts";
 import type { DebateRecord, ParticipantConfig, SearchMode, TurnRecord } from "../types.ts";
 import { labelForTurn } from "./consensus.ts";
+
+// Keep durable decisions near the front and the personal watchlist at the end.
+function memoryBlock(text = "") {
+  return text.length <= 6000 ? text : text.slice(0, 4950) + "\n[…]\n" + text.slice(-1000);
+}
 
 function formatContextBlock(debate: DebateRecord): string {
   const isEn = debate.language === "en";
@@ -30,9 +38,8 @@ export function buildOpeningPrompts(
       : "";
 
     const systemPrompt = [
-      `You are participating in a multi-model roundtable debate as "${selfLabel}".`,
+      `You are participating in a multi-model roundtable debate. Use the assigned seat below.`,
       `This is Round 1: Blind Opening. Other participants cannot see your answer, and you cannot see theirs.`,
-      roleLine,
       canSearch
         ? `You may freely use web search tools to verify up-to-date facts, docs, benchmarks, pricing, or community practices, and cite real URLs.`
         : `Web search is disabled. Rely on solid knowledge and explicitly call out uncertain assumptions.`,
@@ -47,7 +54,8 @@ export function buildOpeningPrompts(
 
     const userPrompt = [
       formatContextBlock(debate),
-      projectMemoryBlock || "",
+      memoryBlock(projectMemoryBlock),
+      `Your seat is ${selfLabel}.`, roleLine,
       `Please present your independent initial proposal.`,
     ]
       .filter(Boolean)
@@ -60,9 +68,8 @@ export function buildOpeningPrompts(
     : "";
 
   const systemPrompt = [
-    `你正在参与一场多模型圆桌讨论，你是「${selfLabel}」。`,
+    `你正在参与一场多模型圆桌讨论，请按指定席位发言。`,
     `当前是第 1 轮：独立盲答阶段。其他参与者看不到你的回答，你也看不到他们的回答。`,
-    roleLine,
     canSearch
       ? `你可以自由使用联网搜索工具查证最新事实、文档、基准数据、价格或社区实践，并在引用时给出真实 URL。`
       : `当前未开启联网搜索，请基于你的可靠知识进行分析，并坦诚标注不确定的假设。`,
@@ -75,7 +82,7 @@ export function buildOpeningPrompts(
     .filter(Boolean)
     .join("\n");
 
-  const userPrompt = [formatContextBlock(debate), projectMemoryBlock || "", `请独立给出你的初始方案。`]
+  const userPrompt = [formatContextBlock(debate), memoryBlock(projectMemoryBlock), `你是「${selfLabel}」。`, roleLine, `请独立给出你的初始方案。`]
     .filter(Boolean)
     .join("\n\n");
   return { systemPrompt, userPrompt };
@@ -107,23 +114,22 @@ export function buildDebatePrompts(
     (t) => t.roundType === "human" && t.status === "done" && t.roundNumber <= roundNumber
   );
 
-  const peerSections = latestPeerTurns.map((t) => {
+  const earlier = publicNotes(debate, prevRoundTurns.filter(t => t.roundNumber < latestRoundNum));
+  const peerSections = compact(latestPeerTurns, isEn, 16000).map((t) => {
     const p = t.participantId ? participantMap.get(t.participantId) : undefined;
-    const isSelf = t.participantId === participant.id;
-    const lbl =
-      labelForTurn(debate, p, t) +
-      (isSelf ? (isEn ? " (your previous turn)" : "（你上一轮的发言）") : "");
+    const lbl = labelForTurn(debate, p, t);
     const stanceNote =
       t.stance && t.stance.status !== "unknown"
         ? isEn
           ? `\n- Previous stance: ${t.stance.status}${
-              t.stance.disagreements.length ? `; open disagreements: ${t.stance.disagreements.join("; ")}` : ""
+              t.stance.disagreements.length ? `; open disagreements: ${t.stance.disagreements.join("; ").slice(0, 300)}` : ""
             }`
           : `\n- 上一轮立场：${t.stance.status}${
-              t.stance.disagreements.length ? `；未决分歧：${t.stance.disagreements.join("；")}` : ""
+              t.stance.disagreements.length ? `；未决分歧：${t.stance.disagreements.join("；").slice(0, 300)}` : ""
             }`
         : "";
-    return `### ${lbl}${stanceNote}\n${t.content.trim()}`;
+    const key = debate.studio?.scoring && p ? `[${p.anonymousLabel.slice(-1)}] ` : "";
+    return `### ${key}${lbl}${stanceNote}\n${t.content.trim()}`;
   });
 
   if (isEn) {
@@ -143,9 +149,7 @@ export function buildDebatePrompts(
       : "";
 
     const systemPrompt = [
-      `You are participating in a multi-model roundtable debate as "${selfLabel}".`,
-      `This is Round ${roundNumber} (of up to ${debate.maxRounds}): Cross-Examination & Convergence.`,
-      roleLine,
+      "You are participating in a multi-model roundtable debate. Use the assigned seat below.",
       debate.anonymousMode
         ? `All peer arguments are anonymized to eliminate brand bias and sycophancy. Judge strictly on logic, rigor, and evidence.`
         : `Evaluate peer arguments objectively without rubber-stamping.`,
@@ -160,16 +164,21 @@ export function buildDebatePrompts(
       stanceExample,
       "```",
       `Only set "agree" with empty disagreements [] when you genuinely believe there are no substantive disagreements left. Never fake consensus.`,
+      debate.studio?.scoring && rubric(true, false),
+      "Cross-Examination & Convergence.",
     ]
       .filter(Boolean)
       .join("\n");
 
     const userPrompt = [
       formatContextBlock(debate),
-      projectMemoryBlock || "",
+      memoryBlock(projectMemoryBlock),
       humanSection,
+      earlier,
+      `This is Round ${roundNumber} (of up to ${debate.maxRounds}).`,
       `## Previous Round Arguments (Round ${latestRoundNum})`,
       peerSections.join("\n\n---\n\n"),
+      `Your seat is [${participant.anonymousLabel.slice(-1)}] ${selfLabel}.`, roleLine,
       `\nPlease provide your Round ${roundNumber} cross-examination, revision, and stance block.`,
     ]
       .filter(Boolean)
@@ -194,9 +203,7 @@ export function buildDebatePrompts(
     : "";
 
   const systemPrompt = [
-    `你正在参与一场多模型圆桌辩论，你是「${selfLabel}」。`,
-    `当前是第 ${roundNumber} 轮（共最多 ${debate.maxRounds} 轮）：交叉质询与收敛阶段。`,
-    roleLine,
+    "你正在参与一场多模型圆桌辩论，请按下方指定席位回答。",
     debate.anonymousMode
       ? `为了避免品牌偏见和盲从，所有发言均已匿名化。请仅依据论据质量、逻辑严谨度和事实证据评判观点。`
       : `请客观评判其他参与者的论据，不要盲目附和。`,
@@ -211,16 +218,21 @@ export function buildDebatePrompts(
     stanceExample,
     "```",
     `只有当你真心认为大家的方案已经收敛、不存在实质性分歧时才填 "agree" 并让 disagreements 为 []；不要为了早点结束而虚假同意。`,
+    debate.studio?.scoring && rubric(false, false),
+    "交叉质询与收敛阶段。",
   ]
     .filter(Boolean)
     .join("\n");
 
   const userPrompt = [
     formatContextBlock(debate),
-    projectMemoryBlock || "",
+    memoryBlock(projectMemoryBlock),
     humanSection,
+    earlier,
+    `当前是第 ${roundNumber} 轮（共最多 ${debate.maxRounds} 轮）。`,
     `## 上一轮各方观点（第 ${latestRoundNum} 轮）`,
     peerSections.join("\n\n---\n\n"),
+    `你的席位是 [${participant.anonymousLabel.slice(-1)}] ${selfLabel}。`, roleLine,
     `\n请开始你第 ${roundNumber} 轮的交叉质询、方案修正与立场声明。`,
   ]
     .filter(Boolean)
@@ -243,7 +255,7 @@ export function buildSynthesisPrompts(
   );
 
   const byRound = new Map<number, TurnRecord[]>();
-  for (const t of debateTurns) {
+  for (const t of compact(debateTurns, isEn)) {
     const arr = byRound.get(t.roundNumber) ?? [];
     arr.push(t);
     byRound.set(t.roundNumber, arr);
@@ -252,7 +264,7 @@ export function buildSynthesisPrompts(
   const transcript = Array.from(byRound.entries())
     .sort((a, b) => a[0] - b[0])
     .map(([roundNum, turns]) => {
-      const header = isEn
+      const header = debate.studio?.quick ? (isEn ? `## Chat ${roundNum}` : `## 快聊 ${roundNum}`) : isEn
         ? roundNum === 1
           ? `## Round 1 · Blind Opening`
           : `## Round ${roundNum} · Debate & Cross-Examination`
@@ -271,10 +283,10 @@ export function buildSynthesisPrompts(
             t.stance && t.stance.status !== "unknown"
               ? isEn
                 ? `\n> Stance: ${t.stance.status}${
-                    t.stance.disagreements.length ? ` | Disagreements: ${t.stance.disagreements.join("; ")}` : ""
+                    t.stance.disagreements.length ? ` | Disagreements: ${t.stance.disagreements.join("; ").slice(0, 300)}` : ""
                   }`
                 : `\n> 立场: ${t.stance.status}${
-                    t.stance.disagreements.length ? ` | 分歧: ${t.stance.disagreements.join("；")}` : ""
+                    t.stance.disagreements.length ? ` | 分歧: ${t.stance.disagreements.join("；").slice(0, 300)}` : ""
                   }`
               : "";
           return `### ${lbl}${stanceText}\n${t.content.trim()}`;
@@ -290,7 +302,7 @@ export function buildSynthesisPrompts(
     const statusLine = consensusReached
       ? `The debate formally **reached consensus** after cross-examination.`
       : `The debate reached the round limit or was synthesized early with **remaining open disagreements**${
-          openDisagreements.length > 0 ? `: ${openDisagreements.join("; ")}` : ""
+          openDisagreements.length > 0 ? `: ${openDisagreements.join("; ").slice(0, 1500)}` : ""
         }. Represent disagreements honestly—do not fabricate consensus.`;
 
     const memoryInstruction = hasProject
@@ -303,7 +315,9 @@ export function buildSynthesisPrompts(
         ].join("\n")
       : "";
 
-    const systemPrompt = [
+    const systemPrompt = debate.studio?.quick
+      ? ["You are the Chief Synthesizer. Recap the chat in English within 200 characters. Include the decision, remaining dispute and next step.", statusLine, memoryInstruction].join("\n")
+      : [
       `You are the Chief Synthesizer of this roundtable forum. Produce the final actionable decision report from the complete transcript.`,
       statusLine,
       `Respond in clear English Markdown containing these sections:`,
@@ -321,7 +335,7 @@ export function buildSynthesisPrompts(
 
     const userPrompt = [
       formatContextBlock(debate),
-      projectMemoryBlock || "",
+      memoryBlock(projectMemoryBlock),
       `## Full Debate Transcript\n\n${transcript}`,
       `Please write the final synthesis report.`,
     ]
@@ -333,7 +347,7 @@ export function buildSynthesisPrompts(
   const statusLine = consensusReached
     ? `本次讨论已通过多轮交叉质询正式**达成共识**。`
     : `本次讨论已达到轮次上限或由用户触发总结，**尚有未完全收敛的分歧**${
-        openDisagreements.length > 0 ? `：${openDisagreements.join("；")}` : ""
+        openDisagreements.length > 0 ? `：${openDisagreements.join("；").slice(0, 1500)}` : ""
       }。请诚实呈现分歧，绝不捏造虚假共识。`;
 
   const memoryInstruction = hasProject
@@ -346,7 +360,9 @@ export function buildSynthesisPrompts(
       ].join("\n")
     : "";
 
-  const systemPrompt = [
+  const systemPrompt = debate.studio?.quick
+    ? ["你是首席综合官。快聊总结不超过200字，仅保留结论、分歧与下一步。", statusLine, memoryInstruction].join("\n")
+    : [
     `你是圆桌论坛的首席综合官（Synthesizer）。你的职责是基于全部辩论记录，为用户产出最终可落地的决策方案。`,
     statusLine,
     `请用简体中文输出结构清晰的 Markdown 文档，包含以下章节：`,
@@ -364,11 +380,42 @@ export function buildSynthesisPrompts(
 
   const userPrompt = [
     formatContextBlock(debate),
-    projectMemoryBlock || "",
+    memoryBlock(projectMemoryBlock),
     `## 完整讨论记录\n\n${transcript}`,
     `请撰写最终综合方案。`,
   ]
     .filter(Boolean)
     .join("\n\n");
   return { systemPrompt, userPrompt };
+}
+
+// Only public positions cross seats. Keep a short, chronological record of older decisions.
+function publicNotes(debate: DebateRecord, turns: TurnRecord[]) {
+  if (!turns.length) return "";
+  const rows = turns.map(t => {
+    const p = debate.participants.find(p => p.id === t.participantId);
+    const point = t.stance?.summary || t.content;
+    const disputes = t.stance?.disagreements.join(" / ") || "";
+    return `R${t.roundNumber} ${labelForTurn(debate, p, t)}: ${point.slice(0, 180)} | ${disputes.slice(0, 120)}`;
+  });
+  return (debate.language === "en" ? "Earlier public positions / disputes" : "早前公开观点与分歧") + "\n" + rows.slice(-60).reverse().reduce((tail, row) => tail.length + row.length < 4800 ? row + "\n" + tail : tail, "");
+}
+
+export function buildChatPrompts(debate: DebateRecord, p: ParticipantConfig, history: TurnRecord[], round: number, memory: string) {
+  const en = debate.language === "en";
+  const { recent, archive, index, constraints } = chatMemory(history.filter(t => t.roundNumber <= round));
+  const systemPrompt = [
+    en ? "Chat naturally. One concrete point in at most 200 characters. Respect user constraints. Do not repeat."
+      : "像真人聊天一样接上前一句，讲清一个观点和理由。100到200字以内，不写长文、标题或清单。优先遵守用户约束，不重复。",
+    "End with a separate line NEXT:B naming the most relevant other seat, or NEXT:STOP when done or waiting for user input. Do not call on everyone by default.",
+  ].join("\n");
+  const userPrompt = [
+    formatContextBlock(debate), memoryBlock(memory).slice(0, 1800),
+    "Seats: " + debate.participants.map(person => seatId(person) + (person.roleHint ? " " + person.roleHint.slice(0, 40) : "")).join(", "),
+    constraints && "Earlier user guidance: " + constraints,
+    archive.size && "Archive H1-H" + archive.size + " (recent titles only): " + JSON.stringify(index),
+    ...recent.map(t => (t.roundType === "human" ? (en ? "User" : "用户") : t.anonymousLabel?.slice(-1)) + ": " + t.content),
+    en ? "Your seat is " + seatId(p) : "你的席位是 " + seatId(p), p.roleHint,
+  ].filter(Boolean).join("\n\n");
+  return { systemPrompt, userPrompt, archive };
 }

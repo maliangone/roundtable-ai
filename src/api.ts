@@ -76,6 +76,7 @@ export interface DiscoveryResult {
 }
 
 export interface AppSettings {
+  helpers?: import("../shared/helpers.ts").HelperSettings;
   search: {
     backend: SearchBackend;
     hasTavilyKey: boolean;
@@ -122,6 +123,7 @@ export interface ToolEvent {
 }
 
 export interface Stance {
+  reviews?: import("../shared/credits.ts").Rating[];
   status: "agree" | "conditional_agree" | "disagree" | "unknown";
   agreements: string[];
   disagreements: string[];
@@ -236,6 +238,7 @@ export interface DebateSummary {
 }
 
 export interface Debate {
+  studio?: { maskIdentities?: boolean; quick?: boolean; host?: boolean; scoring?: boolean; workerId?: string; workerModel?: string; audit?: boolean };
   id: string;
   title: string;
   topic: string;
@@ -372,12 +375,18 @@ export const api = {
     req<{ debates: DebateSummary[] }>(
       projectId ? `/api/debates?projectId=${encodeURIComponent(projectId)}` : "/api/debates"
     ),
+  callDetail: (id: string, callId: number) =>
+    req<{ prompts: string | null; result: string | null }>(`/api/debates/${encodeURIComponent(id)}/calls/${callId}`),
+  calls: (id: string) =>
+    req<Array<{ id: number; roundNumber: number; turnId: string | null; kind: string; model: string;
+      prompts: string | null; result: string | null; usage: string | null }>>(`/api/debates/${encodeURIComponent(id)}/calls`),
   getDebate: (id: string) =>
     req<{ debate: Debate & { turns: Turn[] }; running: boolean }>(`/api/debates/${encodeURIComponent(id)}`),
   createDebate: (body: {
     topic: string;
     context?: string;
     maxRounds: number;
+    studio?: { maskIdentities?: boolean; quick?: boolean; host?: boolean; scoring?: boolean; workerId?: string; workerModel?: string; audit?: boolean };
     anonymousMode: boolean;
     searchMode: SearchMode;
     language?: DebateLanguage;
@@ -393,6 +402,8 @@ export const api = {
   }) => req<{ debate: Debate }>("/api/debates", { method: "POST", body: JSON.stringify(body) }),
   deleteDebate: (id: string) =>
     req<{ ok: boolean }>(`/api/debates/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  resume: (id: string) =>
+    req<{ ok: boolean }>(`/api/debates/${encodeURIComponent(id)}/resume`, { method: "POST" }),
   interject: (id: string, message: string, extraRounds = 1) =>
     req<{ ok: boolean; turn: Turn }>(`/api/debates/${encodeURIComponent(id)}/interject`, {
       method: "POST",

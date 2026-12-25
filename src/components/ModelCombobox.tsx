@@ -211,7 +211,7 @@ export function ModelCombobox({
       {open && (
         <div
           ref={listRef}
-          className="absolute left-0 right-0 z-50 mt-1 max-h-60 min-w-[240px] overflow-y-auto rounded-xl border border-stone-200 bg-white p-1 shadow-xl"
+          className="absolute left-0 right-0 z-50 mt-1 max-h-60 min-w-0 sm:min-w-[240px] overflow-y-auto rounded-xl border border-stone-200 bg-white p-1 shadow-xl"
         >
           {filtered.length === 0 && !showCustom ? (
             <div className="px-3 py-3 text-center text-xs text-stone-400">

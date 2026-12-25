@@ -70,7 +70,7 @@ export function DebateTrajectory({
                 return (
                   <th key={r} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">
                     <div className="inline-flex items-center gap-1">
-                      <span>{r === 1 ? tr("R1 盲答", "R1 Blind") : tr(`R${r} 质询`, `R${r} Critique`)}</span>
+                      <span>{debate.studio?.quick ? `R${r}` : r === 1 ? tr("R1 盲答", "R1 Blind") : tr(`R${r} 质询`, `R${r} Critique`)}</span>
                       {humans.length > 0 && (
                         <span
                           className="inline-flex items-center rounded bg-indigo-50 px-1 py-0.5 text-[9px] text-indigo-700"
@@ -98,7 +98,7 @@ export function DebateTrajectory({
                       style={{ backgroundColor: p.color }}
                     />
                     <span className="font-medium text-stone-800">{p.displayName}</span>
-                    {debate.anonymousMode && (
+                    {debate.anonymousMode && !debate.studio?.maskIdentities && (
                       <span className="rounded bg-stone-100 px-1 py-0.5 text-[10px] text-stone-500">
                         {p.anonymousLabel}
                       </span>

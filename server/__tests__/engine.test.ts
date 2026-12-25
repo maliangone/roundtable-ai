@@ -57,7 +57,7 @@ describe("DebateManager lifecycle", () => {
       }
 
       // Round 2 (debate): all agree -> consensus reached!
-      if (input.systemPrompt.includes("第 2 轮")) {
+      if (input.userPrompt.includes("当前是第 2 轮")) {
         expect(input.userPrompt).toContain("初始建议来自");
         const text =
           `经过交叉质询，我认为应该统一采用 SQLite + WAL。\n\n\`\`\`stance\n` +

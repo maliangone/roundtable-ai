@@ -111,6 +111,7 @@ export interface SearchSettings {
 }
 
 export interface AppSettings {
+  helpers?: import("../shared/helpers.ts").HelperSettings;
   search: SearchSettings;
   defaultMaxRounds: number;
   defaultAnonymousMode: boolean;
@@ -118,6 +119,7 @@ export interface AppSettings {
 }
 
 export interface SanitizedAppSettings {
+  helpers?: AppSettings["helpers"];
   search: {
     backend: SearchBackend;
     hasTavilyKey: boolean;
@@ -175,6 +177,7 @@ export interface ParticipantConfig {
 }
 
 export interface Stance {
+  reviews?: import("../shared/credits.ts").Rating[];
   status: StanceStatus;
   agreements: string[];
   disagreements: string[];
@@ -235,6 +238,7 @@ export interface TurnRecord {
 }
 
 export interface DebateRecord {
+  studio?: { maskIdentities?: boolean; quick?: boolean; host?: boolean; scoring?: boolean; workerId?: string; workerModel?: string; audit?: boolean };
   id: string;
   title: string;
   topic: string;
@@ -369,6 +373,7 @@ export type AdapterEvent =
   | { type: "notice"; message: string };
 
 export interface ModelRunInput {
+  quickReply?: boolean;
   provider: ProviderRecord;
   model: string;
   systemPrompt: string;
@@ -423,6 +428,7 @@ export function sanitizeSettings(s: AppSettings): SanitizedAppSettings {
       exaKeyPreview: maskSecret(s.search.exaApiKey),
       searxngUrl: s.search.searxngUrl,
     },
+    helpers: s.helpers,
     defaultMaxRounds: s.defaultMaxRounds,
     defaultAnonymousMode: s.defaultAnonymousMode,
     defaultSearchMode: s.defaultSearchMode,
