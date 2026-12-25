@@ -56,6 +56,16 @@ export function ReadAloud({ text }: { text: string }) {
   </button>;
 }
 
+function safeParseJson<T>(raw: string | null | undefined): T | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? (parsed as T) : null;
+  } catch {
+    return null;
+  }
+}
+
 export function Studio({ debate, turns, running, jump, ask, mapVersion }: {
   mapVersion: number;
   ask: (question: string) => void;
@@ -77,17 +87,21 @@ export function Studio({ debate, turns, running, jump, ask, mapVersion }: {
   }, [debate.id, progress, running, host, workerId, audit, mapVersion]);
 
   const auxiliary = calls.filter(c => c.kind === "host" || c.kind === "codex" || c.kind.startsWith("helper/"));
-  const extraTokens = auxiliary.reduce((n, c) => n + (c.usage ? JSON.parse(c.usage)?.totalTokens ?? 0 : 0), 0);
+  const extraTokens = auxiliary.reduce((n, c) => {
+    const u = safeParseJson<{ totalTokens?: number }>(c.usage);
+    return n + (typeof u?.totalTokens === "number" ? u.totalTokens : 0);
+  }, 0);
   const cache = auxiliary.reduce((sum, c) => {
-    const u = c.usage && JSON.parse(c.usage);
-    if (typeof u?.cachedInputTokens === "number") {
+    const u = safeParseJson<{ cachedInputTokens?: number; inputTokens?: number }>(c.usage);
+    if (typeof u?.cachedInputTokens === "number" && typeof u?.inputTokens === "number") {
       sum.read += u.cachedInputTokens;
       sum.input += u.inputTokens;
     }
     return sum;
   }, { read: 0, input: 0 });
   const rounds = Array.from({ length: debate.currentRound || 1 }, (_, i) => i + 1);
-  return <details open={true} className="rounded-xl border border-stone-200 bg-white p-3 text-xs text-stone-700">
+  const defaultOpen = Boolean(debate.studio?.host || debate.studio?.quick || debate.studio?.scoring);
+  return <details open={defaultOpen} className="rounded-xl border border-stone-200 bg-white p-3 text-xs text-stone-700">
     <summary className="cursor-pointer font-medium">{tr("实时观点图", "Live discussion map")} · R{rounds.length}
       {audit && tr(" · 上下文审计", " · Context audit")}</summary>
     <div className="mt-1 space-y-2 sm:mt-3">
@@ -136,7 +150,12 @@ export function Studio({ debate, turns, running, jump, ask, mapVersion }: {
           }}>
           <summary className="cursor-pointer">#{c.id} · R{c.roundNumber} · {c.kind} · {c.model} · {turns.find(t => t.id === c.turnId)?.anonymousLabel}</summary>
           <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded bg-stone-50 p-2">
-            {c.prompts && ["systemPrompt", "userPrompt"].map(k => k + "\n" + JSON.parse(c.prompts!)[k] + "\n\n")}
+            {(() => {
+              const p = safeParseJson<{ systemPrompt?: string; userPrompt?: string }>(c.prompts);
+              return p
+                ? (["systemPrompt", "userPrompt"] as const).map(k => k + "\n" + (p[k] ?? "") + "\n\n")
+                : null;
+            })()}
             {c.result}{"\n"}{c.usage}
           </pre>
         </details>; })}

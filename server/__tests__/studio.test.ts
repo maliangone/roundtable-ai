@@ -613,3 +613,35 @@ test("retry preserves later chair snapshots but stale questions never guide new 
   expect(snapshot.points).toHaveLength(2);
   expect(agenda(id, 3, "new")).toBe("");
 });
+
+test("calls API validates debate existence/callId and enforces maskIdentities", async () => {
+  const { createApp } = await import("../app.ts");
+  const { getDb } = await import("../db.ts");
+  const app = createApp({ skipStartupDiscovery: true, serveStatic: false });
+
+  expect((await app.request("/api/debates/nonexistent/calls")).status).toBe(404);
+  expect((await app.request("/api/debates/nonexistent/calls/1")).status).toBe(404);
+
+  const m = manager(async () => answer("reply"));
+  const { id } = m.createAndStartDebate({ ...config, studio: { maskIdentities: true, audit: true } });
+  await m.waitForCompletion(id);
+
+  // Also test invalid callId on non-masked debate
+  const openDebate = m.createAndStartDebate({ ...config, studio: { audit: true } });
+  await m.waitForCompletion(openDebate.id);
+  expect((await app.request(`/api/debates/${openDebate.id}/calls/abc`)).status).toBe(400);
+
+  // Ensure a call row exists for the masked debate
+  getDb()
+    .query("INSERT INTO studio_calls (debate_id, round_number, turn_id, kind, model, prompts, result, usage, created_at) VALUES (?,?,?,?,?,?,?,?,?)")
+    .run(id, 1, null, "seat", "secret-model", JSON.stringify({ systemPrompt: "sys", userPrompt: "usr" }), null, null, Date.now());
+
+  const maskedListRes = await app.request(`/api/debates/${id}/calls`);
+  expect(maskedListRes.status).toBe(200);
+  const maskedRows = (await maskedListRes.json()) as Array<{ id: number; model: string }>;
+  expect(maskedRows.length).toBeGreaterThan(0);
+  expect(maskedRows.every((r) => r.model === "")).toBe(true);
+
+  const maskedDetailRes = await app.request(`/api/debates/${id}/calls/${maskedRows[0].id}`);
+  expect(maskedDetailRes.status).toBe(403);
+});

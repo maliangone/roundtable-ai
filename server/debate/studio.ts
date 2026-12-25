@@ -120,8 +120,16 @@ export function studioRunner(run: ModelRunner, debate: DebateRecord, round: numb
     input.signal.throwIfAborted();
     let saved = audit && kind.startsWith("helper/") ? result.text : null;
     if (kind === "host" && !result.text.trimStart().startsWith("HELPER:")) {
-      const { speakers, rateSeats, pending } = JSON.parse(userPrompt.split("\n")[0]) as { pending?: { speech: number; seat: string }[]; rateSeats: string[]; speakers: { seat: string }[] };
-      const map = readMap(result.text, speakers.map(s => s.seat));
+      let hostMeta: { pending?: { speech: number; seat: string }[]; rateSeats?: string[]; speakers?: { seat: string }[] } | null = null;
+      try {
+        hostMeta = JSON.parse(userPrompt.split("\n")[0]);
+      } catch {
+        hostMeta = null;
+      }
+      const speakers = Array.isArray(hostMeta?.speakers) ? hostMeta.speakers : [];
+      const rateSeats = Array.isArray(hostMeta?.rateSeats) ? hostMeta.rateSeats : [];
+      const pending = Array.isArray(hostMeta?.pending) ? hostMeta.pending : undefined;
+      const map = speakers.length > 0 ? readMap(result.text, speakers.map(s => s.seat)) : null;
       if (map) {
         const seen = new Set<number | string>();
         map.ratings = map.ratings.filter(r => {

@@ -668,12 +668,26 @@ export function createApp(opts?: {
 
   app.get("/api/debates/:id/calls", (c) => {
     c.header("Cache-Control", "no-store");
-    return c.json(listCalls(c.req.param("id"), true));
+    const debate = getDebateById(c.req.param("id"));
+    if (!debate) return c.json({ error: "未找到该讨论" }, 404);
+    const rows = listCalls(debate.id, true) as Array<Record<string, unknown>>;
+    return c.json(
+      debate.studio?.maskIdentities ? rows.map((r) => ({ ...r, model: "" })) : rows
+    );
   });
 
   app.get("/api/debates/:id/calls/:callId", (c) => {
     c.header("Cache-Control", "no-store");
-    const row = callDetail(c.req.param("id"), Number(c.req.param("callId")));
+    const debate = getDebateById(c.req.param("id"));
+    if (!debate) return c.json({ error: "未找到该讨论" }, 404);
+    if (debate.studio?.maskIdentities) {
+      return c.json({ error: "匿名展示已隐藏调用详情" }, 403);
+    }
+    const callId = Number(c.req.param("callId"));
+    if (!Number.isSafeInteger(callId) || callId <= 0) {
+      return c.json({ error: "无效的调用 ID" }, 400);
+    }
+    const row = callDetail(debate.id, callId);
     return row ? c.json(row) : c.json({ error: "Call not found" }, 404);
   });
 
