@@ -26,7 +26,8 @@ export function buildOpeningPrompts(
   debate: DebateRecord,
   participant: ParticipantConfig,
   projectMemoryBlock?: string,
-  effectiveSearchMode?: SearchMode
+  effectiveSearchMode?: SearchMode,
+  seatFirst = false
 ) {
   const isEn = debate.language === "en";
   const selfLabel = getParticipantLabel(debate, participant);
@@ -39,7 +40,8 @@ export function buildOpeningPrompts(
 
     const systemPrompt = [
       `You are participating in a multi-model roundtable debate. Use the assigned seat below.`,
-      `This is Round 1: Blind Opening. Other participants cannot see your answer, and you cannot see theirs.`,
+      seatFirst ? "Blind opening. Propose independently without seeing peer answers."
+        : "This is Round 1: Blind Opening. Other participants cannot see your answer, and you cannot see theirs.",
       canSearch
         ? `You may freely use web search tools to verify up-to-date facts, docs, benchmarks, pricing, or community practices, and cite real URLs.`
         : `Web search is disabled. Rely on solid knowledge and explicitly call out uncertain assumptions.`,
@@ -53,9 +55,9 @@ export function buildOpeningPrompts(
       .join("\n");
 
     const userPrompt = [
+      `Your seat is ${selfLabel}.`, roleLine,
       formatContextBlock(debate),
       memoryBlock(projectMemoryBlock),
-      `Your seat is ${selfLabel}.`, roleLine,
       `Please present your independent initial proposal.`,
     ]
       .filter(Boolean)
@@ -69,7 +71,8 @@ export function buildOpeningPrompts(
 
   const systemPrompt = [
     `你正在参与一场多模型圆桌讨论，请按指定席位发言。`,
-    `当前是第 1 轮：独立盲答阶段。其他参与者看不到你的回答，你也看不到他们的回答。`,
+    seatFirst ? "独立盲答阶段。请在看不到其他参与者回答的情况下独立提出方案。"
+      : "当前是第 1 轮：独立盲答阶段。其他参与者看不到你的回答，你也看不到他们的回答。",
     canSearch
       ? `你可以自由使用联网搜索工具查证最新事实、文档、基准数据、价格或社区实践，并在引用时给出真实 URL。`
       : `当前未开启联网搜索，请基于你的可靠知识进行分析，并坦诚标注不确定的假设。`,
@@ -82,7 +85,7 @@ export function buildOpeningPrompts(
     .filter(Boolean)
     .join("\n");
 
-  const userPrompt = [formatContextBlock(debate), memoryBlock(projectMemoryBlock), `你是「${selfLabel}」。`, roleLine, `请独立给出你的初始方案。`]
+  const userPrompt = [`你是「${selfLabel}」。`, roleLine, formatContextBlock(debate), memoryBlock(projectMemoryBlock), `请独立给出你的初始方案。`]
     .filter(Boolean)
     .join("\n\n");
   return { systemPrompt, userPrompt };
@@ -94,7 +97,8 @@ export function buildDebatePrompts(
   allTurns: TurnRecord[],
   roundNumber: number,
   projectMemoryBlock?: string,
-  effectiveSearchMode?: SearchMode
+  effectiveSearchMode?: SearchMode,
+  seatFirst = false
 ) {
   const isEn = debate.language === "en";
   const selfLabel = getParticipantLabel(debate, participant);
@@ -170,7 +174,9 @@ export function buildDebatePrompts(
       .filter(Boolean)
       .join("\n");
 
+    const seat = [`Your seat is [${participant.anonymousLabel.slice(-1)}] ${selfLabel}.`, roleLine];
     const userPrompt = [
+      ...(seatFirst ? seat : []),
       formatContextBlock(debate),
       memoryBlock(projectMemoryBlock),
       humanSection,
@@ -178,7 +184,7 @@ export function buildDebatePrompts(
       `This is Round ${roundNumber} (of up to ${debate.maxRounds}).`,
       `## Previous Round Arguments (Round ${latestRoundNum})`,
       peerSections.join("\n\n---\n\n"),
-      `Your seat is [${participant.anonymousLabel.slice(-1)}] ${selfLabel}.`, roleLine,
+      ...(!seatFirst ? seat : []),
       `\nPlease provide your Round ${roundNumber} cross-examination, revision, and stance block.`,
     ]
       .filter(Boolean)
@@ -224,7 +230,9 @@ export function buildDebatePrompts(
     .filter(Boolean)
     .join("\n");
 
+  const seat = [`你的席位是 [${participant.anonymousLabel.slice(-1)}] ${selfLabel}。`, roleLine];
   const userPrompt = [
+    ...(seatFirst ? seat : []),
     formatContextBlock(debate),
     memoryBlock(projectMemoryBlock),
     humanSection,
@@ -232,7 +240,7 @@ export function buildDebatePrompts(
     `当前是第 ${roundNumber} 轮（共最多 ${debate.maxRounds} 轮）。`,
     `## 上一轮各方观点（第 ${latestRoundNum} 轮）`,
     peerSections.join("\n\n---\n\n"),
-    `你的席位是 [${participant.anonymousLabel.slice(-1)}] ${selfLabel}。`, roleLine,
+    ...(!seatFirst ? seat : []),
     `\n请开始你第 ${roundNumber} 轮的交叉质询、方案修正与立场声明。`,
   ]
     .filter(Boolean)
@@ -409,15 +417,23 @@ export function buildChatPrompts(debate: DebateRecord, p: ParticipantConfig, his
       : "像真人聊天一样接上前一句，讲清一个观点和理由。100到200字以内，不写长文、标题或清单。优先遵守用户约束，不重复。",
     "End with a separate line NEXT:B naming the most relevant other seat, or NEXT:STOP when done or waiting for user input. Do not call on everyone by default.",
   ].join("\n");
-  const userPrompt = [
+  const prefix = [
+    en ? "Your seat is " + seatId(p) : "你的席位是 " + seatId(p), p.roleHint,
     formatContextBlock(debate), memoryBlock(memory).slice(0, 1800),
     "Seats: " + debate.participants.map(person => seatId(person) + (person.roleHint ? " " + person.roleHint.slice(0, 40) : "")).join(", "),
+  ].filter(Boolean).join("\n\n");
+  const guidance = [
     constraints && "Earlier user guidance: " + constraints,
     archive.size && "Archive H1-H" + archive.size + " (recent titles only): " + JSON.stringify(index),
-    ...recent.map(t => (t.roundType === "human" ? (en ? "User" : "用户") : t.anonymousLabel?.slice(-1)) + ": " + t.content),
-    en ? "Your seat is " + seatId(p) : "你的席位是 " + seatId(p), p.roleHint,
+  ];
+  const lines = recent.map(t => (t.roundType === "human" ? (en ? "User" : "用户") : t.anonymousLabel?.slice(-1)) + ": " + t.content);
+  const last = recent.findLastIndex(t => t.participantId === p.id);
+  const userPrompt = [prefix, ...guidance, ...lines].filter(Boolean).join("\n\n");
+  // If the previous reply slid out of the window, rebuild from the usual snapshot.
+  const continuation = last < 0 ? undefined : [
+    en ? "Continue the discussion." : "请继续讨论。", ...guidance, ...lines.slice(last + 1),
   ].filter(Boolean).join("\n\n");
-  return { systemPrompt, userPrompt, archive };
+  return { systemPrompt, userPrompt, archive, prefix, continuation };
 }
 
 export interface ChairDispatch {

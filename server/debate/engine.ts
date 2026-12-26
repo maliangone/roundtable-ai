@@ -1,5 +1,6 @@
 import { CHAT, DEBATE_CHARS, seatLimit } from "../../shared/chat.ts";
 import { chatEffort, nextSpeaker, routing } from "./chat.ts";
+import { cliSessions } from "../providers/adapters/cli-sessions.ts";
 import { Registry } from "./registry.ts";
 import { randomUUID } from "node:crypto";
 import {
@@ -819,9 +820,9 @@ export class DebateManager {
     };
 
     const transcript = listPanelTurns(debateId);
-    const historyTurns = debate.studio?.quick
-      ? transcript.slice(0, transcript.findIndex(t => t.id === target.id))
-      : transcript.filter(t => t.id !== target.id);
+    // Any seat may have seen the replaced answer. Never resume a later context.
+    cliSessions.clear(debateId);
+    const historyTurns = transcript.slice(0, transcript.findIndex(t => t.id === target.id));
     const signal = state.controller.signal;
 
     const p = (async () => {
@@ -1198,16 +1199,21 @@ export class DebateManager {
                 ? "native"
                 : "auto";
 
+    // Current project notes can include a synthesis written after a retried turn.
     const projectMemoryBlock =
-      debate.projectId && debate.useProjectMemory
+      !existingTurn && debate.projectId && debate.useProjectMemory
         ? buildProjectMemoryContext(debate.projectId, makeModelKey(participant.providerId, participant.model))
         : "";
 
-    const prompts = debate.studio?.quick
+    // API providers share a critique prefix across seats. CLI conversations are seat-specific.
+    const seatFirst = provider.protocol.endsWith("-cli");
+    const chat = debate.studio?.quick
       ? buildChatPrompts(debate, participant, historyTurns, roundNumber, projectMemoryBlock)
-      : roundType === "opening"
-        ? buildOpeningPrompts(debate, participant, projectMemoryBlock, effectiveSearchMode)
-        : buildDebatePrompts(debate, participant, historyTurns, roundNumber, projectMemoryBlock, effectiveSearchMode);
+      : undefined;
+    const prompts = chat ?? (roundType === "opening"
+        ? buildOpeningPrompts(debate, participant, projectMemoryBlock, effectiveSearchMode, seatFirst)
+        : buildDebatePrompts(debate, participant, historyTurns, roundNumber, projectMemoryBlock, effectiveSearchMode, seatFirst));
+    const original = prompts.userPrompt;
 
     const toolEvents: ToolEvent[] = [];
     const toolMap = new Map<string, ToolEvent>();
@@ -1302,7 +1308,17 @@ export class DebateManager {
         prompts.userPrompt += "\n" + (en ? `Your turn budget including this reply: ${remaining}/${cap}.` : `你的发言额度（含本次）：${remaining}/${cap}。`);
         if (quick) prompts.userPrompt += en ? ` Batch remaining: ${CHAT.turns - attempts.length}.` : ` 本段全场还剩${CHAT.turns - attempts.length}次。`;
       }
-      const input = {
+      const input: ModelRunInput = {
+        seat: existingTurn ? undefined : {
+          debateId: debate.id,
+          participantId: participant.id,
+          turnId: turn.id,
+          previous: historyTurns.findLast(t => t.participantId === participant.id &&
+            (t.roundType === "opening" || t.roundType === "debate") && t.status === "done")?.id,
+          prefix: chat?.prefix ?? JSON.stringify([debate.topic, debate.context, participant.roleHint, projectMemoryBlock]),
+          original,
+          continuation: chat?.continuation,
+        },
         provider,
         model: participant.model,
         systemPrompt: prompts.systemPrompt,
@@ -1314,7 +1330,7 @@ export class DebateManager {
         signal,
         onEvent: handleEvent,
       };
-      const runResult = await call("seat", input, "archive" in prompts ? prompts.archive as Map<string, string> : undefined);
+      const runResult = await call("seat", input, chat?.archive);
 
       const finalRaw = runResult.text || rawContent;
       const visible = debate.studio?.quick ? finalRaw.trim().replace(routing, "").trim() : finalRaw;

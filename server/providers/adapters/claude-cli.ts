@@ -1,3 +1,4 @@
+import { startStream, type CliSession } from "./cli-sessions.ts";
 import type { ModelRunInput, ModelRunResult, ReasoningEffort } from "../../types.ts";
 import { resolveClaudeBinary } from "../discovery.ts";
 import {
@@ -5,8 +6,6 @@ import {
   createCollector,
   createCombinedSignal,
   extractUrlsFromText,
-  getCliSandboxDir,
-  readNdjsonStream,
 } from "./types.ts";
 
 function summarizeToolInput(name: string, inputObj: Record<string, unknown>): string {
@@ -45,7 +44,7 @@ export function buildClaudeCliArgs(input: Pick<ModelRunInput, "model" | "searchM
   return args;
 }
 
-export async function runClaudeCli(input: ModelRunInput): Promise<ModelRunResult> {
+export async function runClaudeCli(input: ModelRunInput, session?: CliSession): Promise<ModelRunResult> {
   const configuredPath = typeof input.provider.extra?.cliPath === "string" ? input.provider.extra.cliPath : null;
   const binary = resolveClaudeBinary() || configuredPath;
   if (!binary) {
@@ -71,58 +70,26 @@ export async function runClaudeCli(input: ModelRunInput): Promise<ModelRunResult
   let fatalError: string | null = null;
   const activeBlocks = new Map<number, { id: string; name: string; jsonBuf: string }>();
 
-  const proc = Bun.spawn([binary, ...args], {
-    cwd: getCliSandboxDir(),
-    stdin: "pipe",
-    stdout: "pipe",
-    stderr: "pipe",
-    windowsHide: true,
-    env: {
-      ...process.env,
-      DISABLE_AUTOUPDATER: "1",
-      NO_COLOR: "1",
-    },
-  });
-
-  const onAbort = () => {
-    try {
-      proc.kill();
-    } catch {
-      // ignore
-    }
-  };
-  signal.addEventListener("abort", onAbort, { once: true });
-
-  // Write prompt to stdin cleanly to avoid Windows command-line limits
-  try {
-    proc.stdin.write(prompt);
-    proc.stdin.end();
-  } catch {
-    // process might have exited early
-  }
-
-  let stderrBuf = "";
-  const stderrPromise = (async () => {
-    try {
-      stderrBuf = await new Response(proc.stderr).text();
-    } catch {
-      // ignore
-    }
-  })();
+  if (session) args.push("--input-format", "stream-json");
+  const stream = session?.stream ?? startStream([binary, ...args]);
+  if (session) session.stream = stream;
+  const payload = session
+    ? JSON.stringify({ type: "user", message: { role: "user", content: prompt } }) + "\n"
+    : prompt;
 
   try {
-    await readNdjsonStream(proc.stdout, (line) => {
+    await stream.send(payload, (line) => {
       let msg: Record<string, unknown>;
       try {
         msg = JSON.parse(line) as Record<string, unknown>;
       } catch {
-        return;
+        return false;
       }
 
       const type = msg.type;
       if (type === "stream_event") {
         const ev = msg.event as Record<string, unknown> | undefined;
-        if (!ev) return;
+        if (!ev) return false;
         const evType = ev.type;
         if (evType === "content_block_start") {
           const idx = typeof ev.index === "number" ? ev.index : -1;
@@ -136,7 +103,7 @@ export async function runClaudeCli(input: ModelRunInput): Promise<ModelRunResult
         } else if (evType === "content_block_delta") {
           const idx = typeof ev.index === "number" ? ev.index : -1;
           const delta = ev.delta as Record<string, unknown> | undefined;
-          if (!delta) return;
+          if (!delta) return false;
           if (delta.type === "text_delta" && typeof delta.text === "string" && delta.text.length > 0) {
             streamedAnyDelta = true;
             collector.emit({ type: "delta", text: delta.text });
@@ -262,10 +229,8 @@ export async function runClaudeCli(input: ModelRunInput): Promise<ModelRunResult
           }
         }
       }
-    });
-
-    await stderrPromise;
-    const exitCode = await proc.exited;
+      return sawResultSuccess || fatalError !== null;
+    }, signal, !session);
 
     if (signal.aborted) {
       throw signal.reason instanceof Error ? signal.reason : new Error("已取消");
@@ -277,12 +242,6 @@ export async function runClaudeCli(input: ModelRunInput): Promise<ModelRunResult
 
     if (fatalError) {
       throw new Error(fatalError);
-    }
-
-    if (exitCode !== 0) {
-      throw new Error(
-        `Claude Code 退出异常 (code ${exitCode})${stderrBuf.trim() ? `: ${stderrBuf.trim().slice(0, 400)}` : ""}`
-      );
     }
 
     if (!sawResultSuccess) {
@@ -299,12 +258,7 @@ export async function runClaudeCli(input: ModelRunInput): Promise<ModelRunResult
 
     return collector.result();
   } finally {
-    signal.removeEventListener("abort", onAbort);
     cleanup();
-    try {
-      proc.kill();
-    } catch {
-      // ignore
-    }
+    if (!session) stream.close();
   }
 }

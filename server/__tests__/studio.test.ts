@@ -645,3 +645,26 @@ test("calls API validates debate existence/callId and enforces maskIdentities", 
   const maskedDetailRes = await app.request(`/api/debates/${id}/calls/${maskedRows[0].id}`);
   expect(maskedDetailRes.status).toBe(403);
 });
+
+test("seat continuation includes only intervening speech and retries use an earlier public snapshot", async () => {
+  const calls: ModelRunInput[] = [];
+  const m = manager(async input => {
+    calls.push(input);
+    return answer("speech-" + calls.length);
+  });
+  const { id } = m.createAndStartDebate({ ...config, studio: { quick: true } });
+  await m.waitForCompletion(id);
+  const turns = listTurnsByDebate(id);
+  const next = calls[2];
+  expect(next.seat?.previous).toBe(turns[0].id);
+  expect(next.seat?.continuation).toContain("speech-2");
+  expect(next.seat?.continuation).not.toContain("speech-1");
+  expect(next.userPrompt.indexOf("Your seat")).toBeLessThan(next.userPrompt.indexOf(config.topic));
+  expect(next.userPrompt).toContain("speech-1");
+  m.retryTurn(id, turns[1].id);
+  await m.waitForCompletion(id);
+  const retry = calls.at(-1)!;
+  expect(retry.seat).toBeUndefined();
+  expect(retry.userPrompt).toContain("speech-1");
+  expect(retry.userPrompt).not.toContain("speech-3");
+});

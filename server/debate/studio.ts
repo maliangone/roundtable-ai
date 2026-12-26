@@ -230,7 +230,7 @@ export async function withWorker(
       const existing = jobs?.get(key);
       if (!existing && registry) registry.remaining--;
       const promise = existing ?? call(`helper/${provider.protocol}/${job}`, {
-        ...seat, quickReply: false, ...workerPrompts(job as Job, task, provider.protocol), provider, model, reasoningEffort: effort,
+        ...seat, seat: undefined, quickReply: false, ...workerPrompts(job as Job, task, provider.protocol), provider, model, reasoningEffort: effort,
         searchMode: job === "search" ? "native" : "off", onEvent: () => {},
       });
       if (!existing) registry?.publish(job as Job, label?.[1]?.trim() || "", promise);
