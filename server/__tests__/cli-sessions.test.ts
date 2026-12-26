@@ -1,3 +1,5 @@
+import { buildCodexCliArgs } from "../providers/adapters/codex-cli.ts";
+import { buildAntigravityCliArgs } from "../providers/adapters/antigravity-cli.ts";
 import { DEFAULT_SETTINGS } from "../db.ts";
 import { expect, test } from "bun:test";
 import { SeatSessions, startStream, turnCounters, type CliSession } from "../providers/adapters/cli-sessions.ts";
@@ -125,5 +127,34 @@ test("a broken stream after a visible delta is discarded without replay", async 
     })).rejects.toThrow();
     expect(attempts).toBe(1);
     expect(children[0].dead).toBe(true);
+  } finally { pool.clear(); }
+});
+
+test("low-effort CLI settings survive session start and explicit resume", () => {
+  const request = input(0);
+  request.reasoningEffort = "low";
+  request.model = "gemini-helium";
+  request.provider.extra.modelReasoningLevels = { "gemini-helium": ["low"] };
+  expect(buildAntigravityCliArgs(request).slice(-2)).toEqual(["--model", "gemini-helium-low"]);
+
+  request.provider.protocol = "codex-cli";
+  request.model = "gpt-6-luna";
+  expect(buildCodexCliArgs(request)).toContain("--ephemeral");
+  const start = buildCodexCliArgs(request, {});
+  expect(start).not.toContain("--ephemeral");
+  expect(start.slice(-7)).toEqual(["-s", "read-only", "-m", "gpt-6-luna", "-c", 'model_reasoning_effort="low"', "-"]);
+  expect(buildCodexCliArgs(request, { threadId: "seat-thread" }))
+    .toEqual([...start.slice(0, -1), "resume", "seat-thread", "-"]);
+});
+
+test("a change to reasoning effort starts a clean session with the public snapshot", async () => {
+  const pool = new SeatSessions();
+  const { run, children } = fixture();
+  try {
+    await pool.run(input(0), run);
+    const result = await pool.run({ ...input(1), reasoningEffort: "low" }, run);
+    expect(children).toHaveLength(2);
+    expect(children[0].dead).toBe(true);
+    expect(result.text).toBe("1:snapshot + budget");
   } finally { pool.clear(); }
 });

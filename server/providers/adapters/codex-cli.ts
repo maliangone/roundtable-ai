@@ -38,7 +38,8 @@ export function mapCodexEffort(
 }
 
 export function buildCodexCliArgs(
-  input: Pick<ModelRunInput, "provider" | "model" | "searchMode" | "reasoningEffort">
+  input: Pick<ModelRunInput, "provider" | "model" | "searchMode" | "reasoningEffort">,
+  session?: Pick<CliSession, "threadId">
 ): string[] {
   const searchEnabled = input.searchMode === "auto" || input.searchMode === "native";
   // IMPORTANT: --search MUST precede `exec` in Codex CLI
@@ -46,7 +47,9 @@ export function buildCodexCliArgs(
   if (searchEnabled) {
     args.push("--search");
   }
-  args.push("exec", "--json", "--ephemeral", "--skip-git-repo-check", "-s", "read-only");
+  args.push("exec", "--json");
+  if (!session) args.push("--ephemeral");
+  args.push("--skip-git-repo-check", "-s", "read-only");
   if (input.model) {
     args.push("-m", input.model);
   }
@@ -59,6 +62,8 @@ export function buildCodexCliArgs(
     const mapped = mapCodexEffort(input.reasoningEffort, supportedLevels);
     args.push("-c", `model_reasoning_effort="${mapped}"`);
   }
+  // Keep model, effort and sandbox options before the resume subcommand.
+  if (session?.threadId) args.push("resume", session.threadId);
   args.push("-");
   return args;
 }
@@ -76,13 +81,8 @@ export async function runCodexCli(input: ModelRunInput, session?: CliSession): P
       message: "Codex CLI 仅支持原生搜索，已按「仅本地工具」要求关闭原生联网。",
     });
   }
-  const args = buildCodexCliArgs(input);
+  const args = buildCodexCliArgs(input, session);
   const previous = session?.threadId;
-  if (session) {
-    args.splice(args.indexOf("--ephemeral"), 1);
-    // Keep exec options (especially the read-only sandbox) before the subcommand.
-    if (previous) args.splice(-1, 0, "resume", previous);
-  }
   let threadId: string | undefined;
   if (session) session.threadId = undefined;
 
