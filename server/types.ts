@@ -47,7 +47,9 @@ export type DebateStatus =
   | "error"
   | "cancelled";
 
-export type RoundType = "opening" | "debate" | "human" | "synthesis";
+export type RoundType = "opening" | "debate" | "human" | "synthesis" | "chair_chat";
+
+export type ChairFollowUpMode = "auto" | "chair" | "debate";
 
 export type StanceStatus = "agree" | "conditional_agree" | "disagree" | "unknown";
 

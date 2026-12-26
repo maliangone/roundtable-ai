@@ -290,7 +290,11 @@ export function ProviderSettings({
 
   return (
     <div className="settings-overlay fixed inset-0 z-50 flex items-center justify-center bg-stone-900/40 sm:p-4 backdrop-blur-[2px]">
-      <div className="flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-2xl">
+      <div
+        role="dialog"
+        aria-modal="true"
+        className="flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-2xl"
+      >
         <div className="flex items-center justify-between border-b border-stone-200 px-6 py-4">
           <div>
             <h2 className="text-base font-semibold text-stone-900">
@@ -347,7 +351,7 @@ export function ProviderSettings({
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-6">
+        <div className="min-h-0 flex-1 overflow-y-auto p-6 pb-[max(2rem,env(safe-area-inset-bottom))]">
           {msg && (
             <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800">
               {msg}
@@ -488,11 +492,11 @@ export function ProviderSettings({
                                   await onRefresh();
                                 }}
                                 placeholder={tr("搜索默认模型…", "Search default model…")}
-                                className="w-[205px]"
+                                className="w-full sm:w-[205px]"
                               />
                             </div>
                             {rOpts.levels.length > 0 && (
-                              <div className="flex flex-col gap-0.5">
+                              <div className="flex w-full sm:w-auto flex-col gap-0.5">
                                 <span className="text-[10px] font-medium text-stone-500">
                                   {tr("默认 Reasoning", "Default Reasoning")}
                                 </span>
@@ -505,7 +509,7 @@ export function ProviderSettings({
                                     });
                                     await onRefresh();
                                   }}
-                                  className="h-[26px] rounded-lg border border-stone-200 bg-white px-2 text-[11px] font-medium text-stone-700 focus:border-stone-400 focus:outline-none"
+                                  className="min-h-[36px] sm:min-h-0 sm:h-[26px] w-full sm:w-auto rounded-lg border border-stone-200 bg-white px-2 text-[11px] font-medium text-stone-700 focus:border-stone-400 focus:outline-none"
                                 >
                                   <option value="">
                                     {rOpts.cliDefaultLevel
@@ -526,7 +530,7 @@ export function ProviderSettings({
                             <button
                               onClick={() => handleTestProvider(prov)}
                               disabled={testingId === prov.id}
-                              className="inline-flex h-[26px] items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 text-xs font-medium text-stone-700 hover:bg-stone-50 cursor-pointer"
+                              className="inline-flex min-h-[36px] sm:min-h-0 sm:h-[26px] items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 text-xs font-medium text-stone-700 hover:bg-stone-50 cursor-pointer"
                             >
                               {testingId === prov.id && <Loader2 className="h-3 w-3 animate-spin" />}
                               {tr("测试连通性", "Test")}
@@ -753,7 +757,7 @@ export function ProviderSettings({
                     <button
                       onClick={handleSaveApiProvider}
                       disabled={savingApi}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-stone-900 px-4 py-1.5 text-xs font-medium text-white hover:bg-stone-800 cursor-pointer"
+                      className="inline-flex w-full sm:w-auto items-center justify-center gap-1.5 rounded-lg bg-stone-900 px-4 py-2 sm:py-1.5 text-xs font-medium text-white hover:bg-stone-800 cursor-pointer"
                     >
                       {savingApi ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
                       {editingProviderId ? tr("保存修改", "Save Changes") : tr("保存并拉取模型", "Save & Fetch Models")}
@@ -818,7 +822,7 @@ export function ProviderSettings({
                                     });
                                     await onRefresh();
                                   }}
-                                  className="w-[165px]"
+                                  className="w-full sm:w-[165px]"
                                 />
                               )}
                               {(() => {
@@ -995,7 +999,7 @@ export function ProviderSettings({
                 <button
                   onClick={handleSaveSearch}
                   disabled={savingSearch}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-stone-900 px-4 py-2 text-xs font-medium text-white hover:bg-stone-800 cursor-pointer"
+                  className="inline-flex w-full sm:w-auto items-center justify-center gap-1.5 rounded-lg bg-stone-900 px-4 py-2 text-xs font-medium text-white hover:bg-stone-800 cursor-pointer"
                 >
                   {savingSearch && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                   {tr("保存搜索配置", "Save Search Settings")}

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   api,
   type AppSettings,
+  type ChairFollowUpMode,
   type Citation,
   type Debate,
   type DebateStatus,
@@ -23,6 +24,19 @@ import { ProviderSettings } from "./components/ProviderSettings.tsx";
 import { Sidebar } from "./components/Sidebar.tsx";
 import { useI18n } from "./i18n.tsx";
 
+const ACTIVE_DEBATE_KEY = "roundtable-active-debate";
+
+function readInitialDebateId(): string | null {
+  try {
+    const hash = window.location.hash;
+    const m = hash.match(/#debate=([^&]+)/);
+    if (m?.[1]) return decodeURIComponent(m[1]);
+    return sessionStorage.getItem(ACTIVE_DEBATE_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
 export default function App() {
   const { locale, tr } = useI18n();
   const [menu, setMenu] = useState(false);
@@ -34,7 +48,7 @@ export default function App() {
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [debates, setDebates] = useState<DebateSummary[]>([]);
 
-  const [activeDebateId, setActiveDebateId] = useState<string | null>(null);
+  const [activeDebateId, setActiveDebateId] = useState<string | null>(readInitialDebateId);
   const [activeDebate, setActiveDebate] = useState<Debate | null>(null);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [running, setRunning] = useState(false);
@@ -52,7 +66,37 @@ export default function App() {
 
   const eventSourceRef = useRef<EventSource | null>(null);
   const activeDebateIdRef = useRef<string | null>(null);
+  const debateCacheRef = useRef<Map<string, { debate: Debate; turns: Turn[] }>>(new Map());
+  const lastSseEventAtRef = useRef<number>(0);
+  const runningRef = useRef<boolean>(false);
   activeDebateIdRef.current = activeDebateId;
+  runningRef.current = running;
+
+  // Keep debate cache warm & persist active debate ID across mobile tab reloads
+  useEffect(() => {
+    try {
+      if (activeDebateId) {
+        sessionStorage.setItem(ACTIVE_DEBATE_KEY, activeDebateId);
+        const nextHash = `#debate=${encodeURIComponent(activeDebateId)}`;
+        if (window.location.hash !== nextHash) {
+          window.history.replaceState(null, "", nextHash);
+        }
+      } else {
+        sessionStorage.removeItem(ACTIVE_DEBATE_KEY);
+        if (window.location.hash.startsWith("#debate=")) {
+          window.history.replaceState(null, "", window.location.pathname + window.location.search);
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [activeDebateId]);
+
+  useEffect(() => {
+    if (activeDebate && activeDebate.id === activeDebateId) {
+      debateCacheRef.current.set(activeDebate.id, { debate: activeDebate, turns });
+    }
+  }, [activeDebate, turns, activeDebateId]);
 
   const showToast = useCallback((text: string) => {
     setToast(text);
@@ -104,14 +148,29 @@ export default function App() {
       return;
     }
 
-    // Clear stale view while loading new debate (#11)
+    // Immediately hydrate from in-memory cache so tab/debate switching feels instant
+    const cached = debateCacheRef.current.get(activeDebateId);
+    if (cached) {
+      setActiveDebate(cached.debate);
+      setTurns(cached.turns);
+      setRunning(cached.debate.status === "running");
+    }
+
+    // Clear stale view flags while loading new debate
     setSynthesisStale(false);
     setNotices({});
+    lastSseEventAtRef.current = Date.now();
+
+    let disposed = false;
+    let gotSnapshot = false;
+    let gotHttpSnapshot = false;
+    let httpFailed = false;
 
     const es = new EventSource(`/api/debates/${encodeURIComponent(activeDebateId)}/stream`);
     eventSourceRef.current = es;
 
     const parse = (e: MessageEvent) => {
+      lastSseEventAtRef.current = Date.now();
       try {
         return JSON.parse(e.data) as Record<string, unknown>;
       } catch {
@@ -119,7 +178,34 @@ export default function App() {
       }
     };
 
-    let gotSnapshot = false;
+    // Fetch regular JSON snapshot in parallel so reverse-proxy SSE buffering never causes blank screens
+    api
+      .getDebate(activeDebateId)
+      .then((res) => {
+        if (disposed || activeDebateIdRef.current !== activeDebateId) return;
+        gotHttpSnapshot = true;
+        if (!gotSnapshot) {
+          const { turns: fetchedTurns = [], ...debateMeta } = res.debate;
+          debateCacheRef.current.set(activeDebateId, { debate: debateMeta, turns: fetchedTurns });
+          setActiveDebate(debateMeta);
+          setTurns(fetchedTurns);
+          setRunning(res.running);
+        }
+      })
+      .catch(() => {
+        if (disposed) return;
+        httpFailed = true;
+        if (!gotSnapshot && activeDebateIdRef.current === activeDebateId) {
+          es.close();
+          if (eventSourceRef.current === es) eventSourceRef.current = null;
+          setRunning(false);
+          debateCacheRef.current.delete(activeDebateId);
+          showToast(tr("无法加载该讨论（可能已被删除）", "Failed to load debate (it may have been deleted)"));
+          setActiveDebateId(null);
+          void refreshDebates();
+        }
+      });
+
     es.addEventListener("snapshot", (e) => {
       gotSnapshot = true;
       const data = parse(e as MessageEvent);
@@ -127,7 +213,7 @@ export default function App() {
       if (data.debate) setActiveDebate(data.debate as Debate);
       if (Array.isArray(data.turns)) setTurns(data.turns as Turn[]);
       setRunning(isRunning);
-      // Close EventSource immediately for completed historical debates so browser won't reconnect endlessly (#10)
+      // Close EventSource immediately for completed historical debates so browser won't reconnect endlessly
       if (!isRunning) {
         es.close();
         if (eventSourceRef.current === es) eventSourceRef.current = null;
@@ -135,7 +221,7 @@ export default function App() {
     });
 
     es.onerror = () => {
-      if (!gotSnapshot) {
+      if (httpFailed && !gotSnapshot && !gotHttpSnapshot) {
         es.close();
         if (eventSourceRef.current === es) eventSourceRef.current = null;
         setRunning(false);
@@ -144,7 +230,7 @@ export default function App() {
           setActiveDebateId(null);
           void refreshDebates();
         }
-      } else if (es.readyState === EventSource.CLOSED) {
+      } else if (es.readyState === EventSource.CLOSED && !runningRef.current) {
         setRunning(false);
       }
     };
@@ -335,9 +421,67 @@ export default function App() {
     });
 
     return () => {
+      disposed = true;
       es.close();
     };
   }, [activeDebateId, streamKey, refreshDebates, showToast]);
+
+  // Stalled-SSE polling fallback while a debate is actively running (handles proxy buffering / mobile drops)
+  useEffect(() => {
+    if (!activeDebateId || !running) return;
+    const id = activeDebateId;
+    const timer = setInterval(() => {
+      if (activeDebateIdRef.current !== id) return;
+      if (Date.now() - lastSseEventAtRef.current < 3000) return;
+      api
+        .getDebate(id)
+        .then((res) => {
+          if (activeDebateIdRef.current !== id) return;
+          const { turns: fetchedTurns = [], ...debateMeta } = res.debate;
+          setActiveDebate(debateMeta);
+          setTurns(fetchedTurns);
+          setRunning(res.running);
+          if (!res.running) void refreshDebates();
+        })
+        .catch(() => {
+          // transient mobile network hiccup
+        });
+    }, 2500);
+    return () => clearInterval(timer);
+  }, [activeDebateId, running, refreshDebates]);
+
+  // Refresh active debate cleanly when returning to the mobile tab
+  useEffect(() => {
+    const syncOnReturn = () => {
+      if (document.visibilityState !== "visible") return;
+      const id = activeDebateIdRef.current;
+      if (!id) return;
+      api
+        .getDebate(id)
+        .then((res) => {
+          if (activeDebateIdRef.current !== id) return;
+          const { turns: fetchedTurns = [], ...debateMeta } = res.debate;
+          setActiveDebate(debateMeta);
+          setTurns(fetchedTurns);
+          setRunning(res.running);
+          if (
+            res.running &&
+            (!eventSourceRef.current || eventSourceRef.current.readyState === EventSource.CLOSED)
+          ) {
+            setStreamKey((k) => k + 1);
+          }
+        })
+        .catch(() => {
+          // ignore
+        });
+    };
+    document.addEventListener("visibilitychange", syncOnReturn);
+    window.addEventListener("pageshow", syncOnReturn);
+    return () => {
+      document.removeEventListener("visibilitychange", syncOnReturn);
+      window.removeEventListener("pageshow", syncOnReturn);
+    };
+  }, []);
 
   async function handleCreateProject(name: string): Promise<ProjectSummary> {
     const { project } = await api.createProject({ name });
@@ -364,11 +508,41 @@ export default function App() {
     synthesizer?: { providerId: string; model: string; reasoningEffort?: ReasoningEffort } | null;
   }) {
     const { debate } = await api.createDebate({ ...payload, language: locale });
+    // Immediately hydrate cache & state so mobile shows the new debate with zero blank loading screen
+    debateCacheRef.current.set(debate.id, { debate, turns: [] });
     setComposerDraft(null);
-    await refreshDebates();
     setNotices({});
+    setActiveDebate(debate);
+    setTurns([]);
+    setRunning(true);
     setActiveDebateId(debate.id);
     setStreamKey((k) => k + 1);
+    void refreshDebates();
+  }
+
+  async function handleChairChat(
+    message: string,
+    mode: ChairFollowUpMode,
+    extraRounds = 1
+  ): Promise<boolean> {
+    const targetId = activeDebateId;
+    if (!targetId) return false;
+    try {
+      await api.chairChat(targetId, { message, mode, extraRounds });
+      if (activeDebateIdRef.current === targetId) {
+        setRunning(true);
+        setStreamKey((k) => k + 1);
+      }
+      return true;
+    } catch (err) {
+      showToast(
+        tr(
+          `发送失败：${err instanceof Error ? err.message : String(err)}`,
+          `Failed to send: ${err instanceof Error ? err.message : String(err)}`
+        )
+      );
+      return false;
+    }
   }
 
   async function handleInterject(message: string): Promise<boolean> {
@@ -628,6 +802,7 @@ export default function App() {
               notices={notices}
               onOpenProjectKb={(id) => setKbProjectId(id)}
               onInterject={handleInterject}
+              onChairChat={handleChairChat}
               onRetryTurn={handleRetryTurn}
               onCloneDebate={handleCloneDebate}
               onSynthesize={handleSynthesize}

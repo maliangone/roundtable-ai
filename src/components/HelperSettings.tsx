@@ -31,7 +31,7 @@ export function HelperPanel({ providers, value, refresh }: Props) {
   return <section className="mb-4 space-y-3 rounded-xl border border-stone-200 bg-stone-50 p-4 text-xs">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="text-sm font-semibold">{tr("共享小兵", "Shared subagent")}</h3>
-      <select aria-label={tr("小兵选择", "Helper selection")} className="rounded-lg border border-stone-200 bg-white p-2"
+      <select aria-label={tr("小兵选择", "Helper selection")} className="w-full sm:w-auto rounded-lg border border-stone-200 bg-white p-2"
         value={draft.selection} onChange={e => edit({ ...draft, selection: e.target.value })}>
         <option value="off">{tr("关闭", "Off")}</option>
         <option value="auto">{tr("自动选择", "Automatic")}</option>
@@ -52,7 +52,7 @@ export function HelperPanel({ providers, value, refresh }: Props) {
       const update = (model: string, effort?: ReasoningEffort) => edit({
         ...draft, profiles: [...draft.profiles.filter(x => x.providerId !== p.id), { providerId: p.id, model, effort }],
       });
-      return <div key={p.id} className="grid items-center gap-2 sm:grid-cols-[1fr_2fr_1fr]">
+      return <div key={p.id} className="grid grid-cols-1 items-center gap-2 sm:grid-cols-[1fr_2fr_1fr]">
         <span className="font-medium"><Brand source={p} /> {p.name}</span>
         <ModelCombobox className="min-w-0" options={p.models} value={model} allowCustom
           defaultValue={p.defaultModel} onChange={m => update(m)} title={tr("小兵模型", "Helper model")} />
@@ -65,8 +65,8 @@ export function HelperPanel({ providers, value, refresh }: Props) {
         </select>
       </div>;
     })}
-    <div className="flex items-center gap-2">
-      <button disabled={saving} onClick={save} type="button" className="rounded-lg bg-stone-900 px-3 py-2 text-white">
+    <div className="flex flex-wrap items-center gap-2">
+      <button disabled={saving} onClick={save} type="button" className="w-full sm:w-auto rounded-lg bg-stone-900 px-3 py-2 text-white cursor-pointer">
         {tr("保存小兵设置", "Save helper settings")}
       </button>
       <span role="status">{message}</span>

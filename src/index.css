@@ -535,15 +535,10 @@ html.dark .markdown-body hr {
   .app-shell :is(button, summary) { min-height: 36px; }
   .debate-pane > header, .debate-pane > nav, .debate-pane > footer { padding: .375rem .625rem; }
   .debate-pane > header > div:last-child { max-width: 100%; flex-wrap: wrap; }
-  .debate-pane > nav {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    white-space: nowrap;
-  }
-  .debate-pane > nav > div { flex: none; flex-wrap: nowrap; }
   .debate-pane > footer { padding-bottom: max(.5rem, env(safe-area-inset-bottom)); }
   .settings-overlay > div { height: 100dvh; max-height: 100dvh; border-radius: 0; }
   .settings-overlay > div > div { padding: .75rem; }
+  .settings-overlay > div > div.overflow-y-auto { padding-bottom: max(2rem, env(safe-area-inset-bottom)); }
   .settings-overlay > div > div:nth-child(2) {
     overflow-x: auto;
     white-space: nowrap;

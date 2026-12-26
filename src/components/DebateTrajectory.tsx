@@ -59,12 +59,19 @@ export function DebateTrajectory({
   if (modelRounds.length === 0) return null;
 
   return (
-    <section className="rounded-xl border border-stone-200 bg-white px-4 py-3 shadow-xs animate-fade-in">
+    <section className="rounded-xl border border-stone-200 bg-white px-3.5 py-3 sm:px-4 shadow-xs animate-fade-in">
+      {modelRounds.length > 2 && (
+        <div className="mb-1.5 text-[10px] text-stone-400 sm:hidden">
+          {tr("← 左右滑动查看全部轮次 →", "← Swipe horizontally for more rounds →")}
+        </div>
+      )}
       <div className="overflow-x-auto">
         <table className="w-full border-collapse text-xs">
           <thead>
             <tr className="border-b border-stone-100 text-[11px] text-stone-500">
-              <th className="py-1.5 pr-3 text-left font-medium">{tr("参与者", "Participant")}</th>
+              <th className="sticky left-0 z-10 bg-white py-1.5 pr-3 text-left font-medium border-r border-stone-100">
+                {tr("参与者", "Participant")}
+              </th>
               {modelRounds.map((r) => {
                 const humans = humanByRound.get(r) ?? [];
                 return (
@@ -91,7 +98,7 @@ export function DebateTrajectory({
           <tbody className="divide-y divide-stone-100">
             {debate.participants.map((p, rowIdx) => (
               <tr key={p.id}>
-                <td className="py-2 pr-3 whitespace-nowrap">
+                <td className="sticky left-0 z-10 bg-white py-2 pr-3 whitespace-nowrap border-r border-stone-100">
                   <div className="flex items-center gap-2">
                     <span
                       className="h-2 w-2 shrink-0 rounded-full"

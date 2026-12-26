@@ -549,15 +549,16 @@ export function NewDebateComposer({
                                 updateSlotEffort(slot.key, e.target.value as ReasoningEffort | "")
                               }
                               title={tr("Reasoning 推理强度", "Reasoning effort")}
-                              className="rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs text-stone-700 focus:border-stone-400 focus:outline-none"
+                              aria-label={tr("Reasoning 推理强度", "Reasoning effort")}
+                              className="min-w-[130px] flex-1 sm:flex-none rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs text-stone-700 focus:border-stone-400 focus:outline-none"
                             >
                               <option value="">
                                 {reasoningOpts.defaultLevel
                                   ? tr(
-                                      `默认 (${reasoningOpts.defaultLevel})`,
-                                      `Default (${reasoningOpts.defaultLevel})`
+                                      `推理: 默认 (${reasoningOpts.defaultLevel})`,
+                                      `Effort: Default (${reasoningOpts.defaultLevel})`
                                     )
-                                  : tr("默认", "Default")}
+                                  : tr("推理: 默认", "Effort: Default")}
                               </option>
                               {reasoningOpts.levels.map((lvl) => (
                                 <option key={lvl} value={lvl}>
@@ -565,6 +566,17 @@ export function NewDebateComposer({
                                 </option>
                               ))}
                             </select>
+                          )}
+                          {quick && reasoningOpts.levels.length > 0 && (
+                            <span
+                              className="inline-flex items-center rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-[11px] font-medium text-sky-700"
+                              title={tr(
+                                "快聊模式自动优先使用低推理强度",
+                                "Chat mode automatically prefers low reasoning effort"
+                              )}
+                            >
+                              {tr("推理: 快聊低档", "Effort: Auto-low")}
+                            </span>
                           )}
                           {showRoles && (
                             <input
@@ -902,7 +914,7 @@ export function NewDebateComposer({
                 )}
               </button>
               <button type="button" aria-pressed={quick} onClick={() => setQuick(!quick)}
-                className="rounded-lg border border-stone-200 px-3 py-1.5 text-xs aria-pressed:bg-sky-100">
+                className="rounded-lg border border-stone-200 px-3 py-1.5 text-xs text-stone-700 transition aria-pressed:border-sky-300 aria-pressed:bg-sky-50 aria-pressed:text-sky-700 cursor-pointer">
                 {quick ? tr("✓ 快聊 · 按需发言 ≤200 字", "✓ Chat · ≤200 chars") : tr("切换到快聊", "Switch to chat")}
               </button>
               <span className="text-[11px] text-stone-500">

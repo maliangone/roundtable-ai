@@ -13,7 +13,8 @@ export type DebateLanguage = "zh" | "en";
 export type SearchBackend = "ddg" | "tavily" | "brave" | "exa" | "searxng";
 export type ReasoningEffort = "low" | "medium" | "high" | "xhigh" | "max" | "ultra" | "persistent";
 export type DebateStatus = "running" | "waiting_user" | "consensus" | "deadlock" | "error" | "cancelled";
-export type RoundType = "opening" | "debate" | "human" | "synthesis";
+export type RoundType = "opening" | "debate" | "human" | "synthesis" | "chair_chat";
+export type ChairFollowUpMode = "auto" | "chair" | "debate";
 
 export interface Provider {
   id: string;
@@ -409,6 +410,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ message, extraRounds }),
     }),
+  chairChat: (id: string, body: { message: string; mode: ChairFollowUpMode; extraRounds?: number }) =>
+    req<{ ok: boolean; turn: Turn; mode: ChairFollowUpMode }>(
+      `/api/debates/${encodeURIComponent(id)}/chair-chat`,
+      { method: "POST", body: JSON.stringify(body) }
+    ),
   retryTurn: (debateId: string, turnId: string) =>
     req<{ ok: boolean; turn: Turn }>(
       `/api/debates/${encodeURIComponent(debateId)}/turns/${encodeURIComponent(turnId)}/retry`,

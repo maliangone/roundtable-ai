@@ -94,14 +94,18 @@ export function ModelCombobox({
 
   useEffect(() => {
     if (!open) return;
-    function handleOutside(e: MouseEvent) {
+    function handleOutside(e: MouseEvent | TouchEvent) {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         setOpen(false);
         setQuery("");
       }
     }
     document.addEventListener("mousedown", handleOutside);
-    return () => document.removeEventListener("mousedown", handleOutside);
+    document.addEventListener("touchstart", handleOutside);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("touchstart", handleOutside);
+    };
   }, [open]);
 
   useEffect(() => {
@@ -231,7 +235,8 @@ export function ModelCombobox({
                     e.preventDefault();
                     selectValue(opt.value);
                   }}
-                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition cursor-pointer ${
+                  onClick={() => selectValue(opt.value)}
+                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 sm:py-1.5 text-left text-xs transition cursor-pointer ${
                     isHighlighted
                       ? "bg-stone-100 text-stone-900"
                       : isSelected
@@ -268,7 +273,8 @@ export function ModelCombobox({
                 e.preventDefault();
                 selectValue(trimmedQuery);
               }}
-              className={`mt-0.5 flex w-full items-center gap-1.5 rounded-lg border-t border-stone-100 px-2.5 py-1.5 text-left text-xs font-medium text-blue-700 transition cursor-pointer ${
+              onClick={() => selectValue(trimmedQuery)}
+              className={`mt-0.5 flex w-full items-center gap-1.5 rounded-lg border-t border-stone-100 px-2.5 py-2 sm:py-1.5 text-left text-xs font-medium text-blue-700 transition cursor-pointer ${
                 highlightIdx === filtered.length ? "bg-blue-50" : "hover:bg-blue-50/70"
               }`}
             >

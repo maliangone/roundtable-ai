@@ -176,7 +176,13 @@ const modelNoteSchema = z.object({
 });
 
 const interjectSchema = z.object({
-  message: z.string().min(1).max(4000),
+  message: z.string().trim().min(1).max(4000),
+  extraRounds: z.number().int().min(1).max(4).default(1),
+});
+
+const chairChatSchema = z.object({
+  message: z.string().trim().min(1).max(4000),
+  mode: z.enum(["auto", "chair", "debate"]).default("auto"),
   extraRounds: z.number().int().min(1).max(4).default(1),
 });
 
@@ -711,7 +717,7 @@ export function createApp(opts?: {
     const debate = getDebateById(id);
     if (!debate) return c.json({ error: "未找到该讨论" }, 404);
 
-    return streamSSE(c, async (stream) => {
+    const res = streamSSE(c, async (stream) => {
       let closed = false;
       let snapshotSent = false;
       const pending: Array<{ type: string; data: unknown }> = [];
@@ -788,6 +794,10 @@ export function createApp(opts?: {
         unsubscribe();
       }
     });
+    res.headers.set("Cache-Control", "no-cache, no-transform");
+    res.headers.set("X-Accel-Buffering", "no");
+    res.headers.set("Content-Encoding", "identity");
+    return res;
   });
 
   app.post("/api/debates/:id/resume", (c) => {
@@ -808,6 +818,28 @@ export function createApp(opts?: {
     try {
       const turn = debateManager.interjectAndContinue(id, parsed.data.message, parsed.data.extraRounds);
       return c.json({ ok: true, turn });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
+  app.post("/api/debates/:id/chair-chat", async (c) => {
+    const id = c.req.param("id");
+    const parsed = chairChatSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.issues[0]?.message || "参数无效" }, 400);
+    }
+    if (!getDebateById(id)) {
+      return c.json({ error: "未找到该讨论" }, 404);
+    }
+    try {
+      const turn = debateManager.chairFollowUp(
+        id,
+        parsed.data.message,
+        parsed.data.mode,
+        parsed.data.extraRounds
+      );
+      return c.json({ ok: true, turn, mode: parsed.data.mode });
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
     }
@@ -907,7 +939,11 @@ export function createApp(opts?: {
       lines.push("");
     }
     const modelTurns = turns.filter(
-      (t) => t.roundType === "opening" || t.roundType === "debate" || t.roundType === "synthesis"
+      (t) =>
+        t.roundType === "opening" ||
+        t.roundType === "debate" ||
+        t.roundType === "synthesis" ||
+        t.roundType === "chair_chat"
     );
     if (modelTurns.length > 0) {
       let apiCalls = 0;
@@ -1054,7 +1090,8 @@ export function createApp(opts?: {
 
     let currentRound = -1;
     for (const t of turns) {
-      if (t.roundType === "synthesis") continue;
+      if (t.roundType === "synthesis" || t.roundType === "chair_chat") continue;
+      if (t.roundType === "human" && t.anonymousLabel === "to_chair") continue;
       if (t.roundNumber !== currentRound) {
         currentRound = t.roundNumber;
         lines.push(
@@ -1095,6 +1132,34 @@ export function createApp(opts?: {
         }
       }
       lines.push("");
+    }
+
+    const chairQaTurns = turns.filter(
+      (t) =>
+        t.roundType === "chair_chat" ||
+        (t.roundType === "human" && t.anonymousLabel === "to_chair")
+    );
+    if (chairQaTurns.length > 0) {
+      lines.push("---");
+      lines.push("");
+      lines.push(`## ${isEn ? "Chair Follow-Up Q&A" : "与主持人对话"}`);
+      lines.push("");
+      for (const t of chairQaTurns) {
+        if (t.roundType === "human") {
+          lines.push(`> **${isEn ? "User" : "用户"}**: ${t.content}`);
+          lines.push("");
+        } else {
+          const lbl = hidden
+            ? isEn ? "Chair" : "主持人"
+            : t.model
+              ? `${t.displayName} (${t.model})`
+              : t.displayName;
+          lines.push(`### ${lbl}`);
+          lines.push("");
+          lines.push(t.status === "error" ? `*${(!hidden && t.errorMessage) || (isEn ? "Error" : "错误")}*` : t.content);
+          lines.push("");
+        }
+      }
     }
 
     const md = lines.join("\n");

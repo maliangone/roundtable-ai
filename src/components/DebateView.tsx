@@ -26,6 +26,7 @@ import {
   XCircle,
 } from "lucide-react";
 import type {
+  ChairFollowUpMode,
   Citation,
   Debate,
   ParticipantConfig,
@@ -60,6 +61,7 @@ interface DebateViewProps {
   notices: Record<string, string[]>;
   onOpenProjectKb: (projectId: string) => void;
   onInterject: (message: string) => Promise<boolean>;
+  onChairChat: (message: string, mode: ChairFollowUpMode, extraRounds?: number) => Promise<boolean>;
   onRetryTurn: (turnId: string) => Promise<void>;
   onCloneDebate: (debate: Debate) => void;
   onSynthesize: (synthesizer?: {
@@ -355,7 +357,7 @@ function TurnCard({
           )}
 
           {turn.status === "done" && turn.usage && (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 bg-stone-50/40 px-4 py-1.5 text-[10px] text-stone-400 tabular-nums">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 bg-stone-50/70 px-4 py-1.5 text-[10px] text-stone-500 tabular-nums">
               <span>
                 {formatCompactNumber(turn.usage.inputTokens)} {tr("输入", "in")} ·{" "}
                 {formatCompactNumber(turn.usage.outputTokens)} {tr("输出", "out")}
@@ -418,6 +420,7 @@ export function DebateView({
   notices,
   onOpenProjectKb,
   onInterject,
+  onChairChat,
   onRetryTurn,
   onCloneDebate,
   onSynthesize,
@@ -443,6 +446,8 @@ export function DebateView({
   }), [originalTurns, providers, hidden, tr]);
   const interjectRef = useRef<HTMLInputElement>(null);
   const [interjectText, setInterjectText] = useState("");
+  const [followUpMode, setFollowUpMode] = useState<ChairFollowUpMode>("auto");
+  const [extraRounds, setExtraRounds] = useState(1);
   const [sending, setSending] = useState(false);
   const [copied, setCopied] = useState(false);
   const [highlightedTurnId, setHighlightedTurnId] = useState<string | null>(null);
@@ -463,6 +468,7 @@ export function DebateView({
   const synthPopoverRef = useRef<HTMLDivElement | null>(null);
   const initializedDebateIdRef = useRef<string | null>(null);
   const lastSynthTurnIdRef = useRef<string | null>(null);
+  const lastChairTurnIdRef = useRef<string | null>(null);
   const lastMaxRoundRef = useRef<number>(0);
 
   const synthOptions = useMemo(() => {
@@ -536,10 +542,21 @@ export function DebateView({
   const latestSynthesisTurn =
     synthesisTurns.length > 0 ? synthesisTurns[synthesisTurns.length - 1] : null;
 
+  const chairQaTurns = useMemo(
+    () =>
+      turns.filter(
+        (t) =>
+          t.roundType === "chair_chat" ||
+          (t.roundType === "human" && t.anonymousLabel === "to_chair")
+      ),
+    [turns]
+  );
+
   const rounds = useMemo(() => {
     const map = new Map<number, Turn[]>();
     for (const t of turns) {
-      if (t.roundType === "synthesis") continue;
+      if (t.roundType === "synthesis" || t.roundType === "chair_chat") continue;
+      if (t.roundType === "human" && t.anonymousLabel === "to_chair") continue;
       const arr = map.get(t.roundNumber) ?? [];
       arr.push(t);
       map.set(t.roundNumber, arr);
@@ -581,6 +598,7 @@ export function DebateView({
       setShowStats(false);
       setTopicExpanded(false);
       lastSynthTurnIdRef.current = latestSynthesisTurn?.id ?? null;
+      lastChairTurnIdRef.current = chairQaTurns.filter((t) => t.roundType === "chair_chat").at(-1)?.id ?? null;
       lastMaxRoundRef.current = latestRoundNum;
 
       if (hasSynthesis && !isDebateRoundStreaming) {
@@ -588,6 +606,17 @@ export function DebateView({
       } else {
         setActiveTab(latestRoundNum);
       }
+      return;
+    }
+
+    const latestChairTurn = chairQaTurns.filter((t) => t.roundType === "chair_chat").at(-1);
+    if (
+      !userPinnedTab &&
+      latestChairTurn &&
+      latestChairTurn.id !== lastChairTurnIdRef.current
+    ) {
+      lastChairTurnIdRef.current = latestChairTurn.id;
+      setActiveTab("synthesis");
       return;
     }
 
@@ -703,7 +732,10 @@ export function DebateView({
     if ((!interjectText.trim() && !paused) || sending) return;
     setSending(true);
     try {
-      const ok = await onInterject(interjectText.trim());
+      const msg = interjectText.trim();
+      const ok = debate.studio?.quick
+        ? await onInterject(msg)
+        : await onChairChat(msg, followUpMode, extraRounds);
       if (ok) {
         setInterjectText("");
         setUserPinnedTab(false);
@@ -1014,7 +1046,7 @@ export function DebateView({
               </span>
             )}
           </div>
-          <div className="mt-0.5 flex items-center gap-2 overflow-hidden text-[11px] text-stone-500">
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-stone-500">
             {debate.participants.map((p) => (
               <span
                 key={p.id}
@@ -1149,9 +1181,9 @@ export function DebateView({
         </div>
       </header>
 
-      {/* Fixed Phase Tabs & Stats Strip */}
-      <nav className="relative z-10 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#e8e5de] bg-[#fbfaf7] px-5 py-1.5">
-        <div className="flex flex-wrap items-center gap-1">
+      {/* Fixed Phase Tabs & Stats Strip (2 clean rows on mobile, 1 row on desktop) */}
+      <nav className="relative z-10 flex shrink-0 flex-col gap-1.5 border-b border-[#e8e5de] bg-[#fbfaf7] px-3 py-1.5 sm:px-5 lg:flex-row lg:items-center lg:justify-between lg:gap-2">
+        <div className="flex min-w-0 items-center gap-1 overflow-x-auto pb-0.5 lg:pb-0">
           {/* Tab 1: Conclusion */}
           <button
             type="button"
@@ -1223,11 +1255,16 @@ export function DebateView({
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-1.5 lg:justify-end">
           {rounds.length > 0 && (
             <button
               type="button"
-              onClick={() => setShowTrajectory((v) => !v)}
+              onClick={() => {
+                setShowTrajectory((v) => {
+                  if (!v) scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+                  return !v;
+                });
+              }}
               className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
                 showTrajectory
                   ? "border-stone-300 bg-white text-stone-900 shadow-xs"
@@ -1240,7 +1277,12 @@ export function DebateView({
           )}
           <button
             type="button"
-            onClick={() => setShowStats((v) => !v)}
+            onClick={() => {
+              setShowStats((v) => {
+                if (!v) scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+                return !v;
+              });
+            }}
             title={tr("查看本场 API 调用、Token 与缓存命中率", "View API calls, tokens, and cache hit rate")}
             className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium tabular-nums transition cursor-pointer ${
               showStats
@@ -1248,8 +1290,8 @@ export function DebateView({
                 : "border-stone-200 bg-white text-stone-600 hover:border-stone-300 hover:text-stone-900"
             }`}
           >
-            <Activity className="h-3 w-3 text-emerald-600" />
-            {statsPillLabel}
+            <Activity className="h-3 w-3 shrink-0 text-emerald-600" />
+            <span className="truncate">{statsPillLabel}</span>
           </button>
         </div>
       </nav>
@@ -1257,8 +1299,7 @@ export function DebateView({
       {/* Main scroll area */}
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-2 py-3 sm:px-5 sm:py-4 lg:px-6">
         <div className="mx-auto max-w-[1440px] space-y-4 animate-fade-in">
-          {/* Expandable Session Stats & Trajectory Drawers */}
-          <Studio ask={q => { setInterjectText(prev => prev ? prev + " " + q : q); interjectRef.current?.focus(); }} mapVersion={mapVersion} key={debate.id} debate={debate} turns={turns} running={running} jump={handleJumpToTurn} />
+          {/* Expandable Session Stats & Trajectory Drawers pinned right beneath the tabs bar */}
           {showStats && <SessionStatsPanel masked={hidden} stats={stats} />}
           {showTrajectory && (
             <DebateTrajectory
@@ -1268,6 +1309,7 @@ export function DebateView({
               onJumpToSynthesis={handleJumpToSynthesis}
             />
           )}
+          <Studio ask={q => { setInterjectText(prev => prev ? prev + " " + q : q); interjectRef.current?.focus(); }} mapVersion={mapVersion} key={debate.id} debate={debate} turns={turns} running={running} jump={handleJumpToTurn} />
 
           {/* Slim collapsible topic strip */}
           <div className="rounded-xl border border-[#e6e3db] bg-white px-4 py-2.5">
@@ -1317,7 +1359,70 @@ export function DebateView({
 
           {/* Phase Tab Body */}
           {activeTab === "synthesis" ? (
-            renderSynthesisCard(false)
+            <>
+              {renderSynthesisCard(false)}
+              {chairQaTurns.length > 0 && (
+                <section className="space-y-3 pt-1">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-stone-600">
+                    <Sparkles className="h-3.5 w-3.5 text-emerald-600" />
+                    {tr("与主持人追问对话", "Chair Follow-Up Conversation")}
+                  </div>
+                  <div className="space-y-2.5">
+                    {chairQaTurns.map((t) =>
+                      t.roundType === "human" ? (
+                        <div key={t.id} className="flex justify-end">
+                          <div className="max-w-[85%] rounded-2xl rounded-tr-sm bg-stone-900 px-3.5 py-2 text-xs leading-relaxed text-white whitespace-pre-wrap break-words">
+                            {t.content}
+                          </div>
+                        </div>
+                      ) : (
+                        <div
+                          key={t.id}
+                          className="rounded-2xl rounded-tl-sm border border-stone-200 bg-white px-4 py-3 shadow-xs"
+                        >
+                          <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] text-stone-500">
+                            <span className="inline-flex items-center gap-1.5 font-medium text-stone-800">
+                              <Sparkles className="h-3 w-3 text-emerald-600" />
+                              {t.displayName}
+                              {!hidden && t.model && (
+                                <span className="font-mono text-[10px] text-stone-400">{t.model}</span>
+                              )}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              {t.status === "streaming" && (
+                                <Loader2 className="h-3 w-3 animate-spin text-blue-600" />
+                              )}
+                              {t.status === "done" && t.content && <ReadAloud text={t.content} />}
+                            </div>
+                          </div>
+                          {t.status === "error" ? (
+                            <div className="text-xs text-rose-700">
+                              {t.errorMessage || tr("回复失败", "Reply failed")}
+                            </div>
+                          ) : t.content ? (
+                            <MarkdownView content={t.content} />
+                          ) : (
+                            <div className="flex items-center gap-2 text-xs text-stone-400">
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                              {tr("主持人思考中…", "Chair thinking…")}
+                            </div>
+                          )}
+                          {t.status === "done" && t.usage && (
+                            <div className="mt-2 flex items-center justify-between border-t border-stone-100 pt-1.5 text-[10px] text-stone-500 tabular-nums">
+                              <span>
+                                {formatCompactNumber(t.usage.inputTokens)} {tr("输入", "in")} ·{" "}
+                                {formatCompactNumber(t.usage.outputTokens)} {tr("输出", "out")}
+                              </span>
+                              {t.durationMs > 0 && <span>{(t.durationMs / 1000).toFixed(1)}s</span>}
+                            </div>
+                          )}
+                        </div>
+                      )
+                    )}
+                  </div>
+                </section>
+              )}
+            </>
           ) : activeTab === "all" ? (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1353,11 +1458,73 @@ export function DebateView({
 
               {rounds.map(([roundNum, roundTurns]) => renderRoundSection(roundNum, roundTurns, true))}
               {hasSynthesis && renderSynthesisCard(true)}
+              {chairQaTurns.length > 0 && (
+                <section className="space-y-2.5">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-stone-600">
+                    <Sparkles className="h-3.5 w-3.5 text-emerald-600" />
+                    {tr("与主持人追问对话", "Chair Follow-Up Conversation")}
+                  </div>
+                  {chairQaTurns.map((t) =>
+                    t.roundType === "human" ? (
+                      <div key={t.id} className="flex justify-end">
+                        <div className="max-w-[85%] rounded-2xl rounded-tr-sm bg-stone-900 px-3.5 py-2 text-xs text-white whitespace-pre-wrap break-words">
+                          {t.content}
+                        </div>
+                      </div>
+                    ) : (
+                      <div
+                        key={t.id}
+                        className="rounded-xl border border-stone-200 bg-white px-4 py-3 shadow-xs"
+                      >
+                        <div className="mb-1 text-[11px] font-medium text-stone-700">{t.displayName}</div>
+                        <MarkdownView content={t.content || ""} />
+                      </div>
+                    )
+                  )}
+                </section>
+              )}
             </>
           ) : (
             (() => {
               const found = rounds.find(([rNum]) => rNum === activeTab);
               if (!found) {
+                if (running) {
+                  return (
+                    <div className={`grid gap-4 ${gridCols}`}>
+                      {debate.participants.map((p) => (
+                        <div
+                          key={p.id}
+                          className="rounded-xl border border-stone-200 bg-white p-4 shadow-xs"
+                          style={{ borderTopWidth: "3px", borderTopColor: p.color }}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <Avatar label={p.anonymousLabel} size={32} active />
+                              <div className="min-w-0">
+                                <div className="truncate text-sm font-semibold text-stone-900">
+                                  {p.displayName}
+                                </div>
+                                {!hidden && (
+                                  <div className="truncate font-mono text-[10px] text-stone-400">
+                                    {p.model}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-[10px] text-blue-700">
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                              {tr("准备中", "Starting")}
+                            </span>
+                          </div>
+                          <div className="mt-3 flex items-center gap-2 text-xs text-stone-400">
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            {tr("正在建立推理连接并准备首轮作答…", "Connecting and preparing opening response…")}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                }
                 return (
                   <div className="rounded-xl border border-dashed border-stone-200 bg-white px-6 py-8 text-center text-xs text-stone-400">
                     {tr("该轮暂无发言", "No turns in this round yet")}
@@ -1371,7 +1538,7 @@ export function DebateView({
       </div>
 
       {/* Human moderator bar */}
-      <footer className="shrink-0 border-t border-[#e8e5de] bg-white/90 px-5 py-2.5 backdrop-blur-md">
+      <footer className="shrink-0 border-t border-[#e8e5de] bg-white/90 px-3 py-2 sm:px-5 sm:py-2.5 backdrop-blur-md">
         {debate.studio?.quick && (liveChat || paused) && <div className="mx-auto mb-1 flex max-w-[1440px] flex-wrap items-center gap-2 text-[11px] text-stone-600">
           <span>{paused ? tr("已暂停 · 继续或点上方总结", "Paused · continue or summarize") : tr("点名", "Address")}</span>
           {debate.participants.map(p => <button key={p.id} type="button" className="rounded-md border bg-white px-2 py-1"
@@ -1380,6 +1547,42 @@ export function DebateView({
               interjectRef.current?.focus();
             }}><Avatar label={p.anonymousLabel} size={20} /> @{p.anonymousLabel.slice(-1)}</button>)}
         </div>}
+        {!debate.studio?.quick && !running && (
+          <div className="mx-auto mb-1.5 flex max-w-[1440px] flex-wrap items-center gap-1.5 text-[11px]">
+            {(
+              [
+                { value: "auto" as ChairFollowUpMode, label: tr("主持人调度", "Chair Auto") },
+                { value: "chair" as ChairFollowUpMode, label: tr("仅问主持人", "Ask Chair 1:1") },
+                { value: "debate" as ChairFollowUpMode, label: tr("再辩论", "Debate More") },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => setFollowUpMode(opt.value)}
+                className={`rounded-md border px-2 py-0.5 font-medium transition cursor-pointer ${
+                  followUpMode === opt.value
+                    ? "border-stone-900 bg-stone-900 text-white"
+                    : "border-stone-200 bg-stone-50 text-stone-600 hover:bg-stone-100"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+            {followUpMode === "debate" && (
+              <select
+                value={extraRounds}
+                onChange={(e) => setExtraRounds(Number(e.target.value))}
+                aria-label={tr("增加轮数", "Extra rounds")}
+                className="rounded-md border border-stone-200 bg-white px-1.5 py-0.5 text-[11px] text-stone-700 focus:outline-none"
+              >
+                <option value={1}>{tr("1 轮", "1 round")}</option>
+                <option value={2}>{tr("2 轮", "2 rounds")}</option>
+                <option value={3}>{tr("3 轮", "3 rounds")}</option>
+              </select>
+            )}
+          </div>
+        )}
         <div className="mx-auto flex max-w-[1440px] items-center gap-2">
           <input
             type="text"
@@ -1394,9 +1597,17 @@ export function DebateView({
             }}
             disabled={running && !liveChat}
             placeholder={
-              paused ? tr("补充问题，或直接继续…", "Ask or continue…") : liveChat ? tr("加入快聊，下一位会看到你的话…", "Join in before the next speaker…") : running
-                ? tr("本轮进行中，结束后可插话…", "Round in progress…")
-                : tr("插话引导下一轮…", "Interject to steer next round…")
+              paused
+                ? tr("补充问题，或直接继续…", "Ask or continue…")
+                : liveChat
+                  ? tr("加入快聊，下一位会看到你的话…", "Join in before the next speaker…")
+                  : running
+                    ? tr("本轮进行中，结束后可继续…", "Round in progress…")
+                    : followUpMode === "chair"
+                      ? tr("直接向主持人追问最终方案细节…", "Ask the Chair about the conclusion…")
+                      : followUpMode === "debate"
+                        ? tr(`补充指令，让各模型再辩论 ${extraRounds} 轮…`, `Steer the panel for ${extraRounds} more round(s)…`)
+                        : tr("向主持人提问，或让主持人安排继续辩论…", "Ask the Chair or instruct them to run more rounds…")
             }
             className="min-w-0 flex-1 rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2 text-xs text-stone-900 placeholder:text-stone-400 focus:border-stone-400 focus:bg-white focus:outline-none disabled:opacity-60"
           />
@@ -1407,7 +1618,13 @@ export function DebateView({
             className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-stone-900 px-3.5 py-2 text-xs font-medium text-white transition hover:bg-stone-800 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
           >
             {sending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-            {paused && !interjectText.trim() ? tr("继续快聊", "Continue") : debate.studio?.quick ? tr("发送", "Send") : tr("继续辩论", "Send")}
+            {paused && !interjectText.trim()
+              ? tr("继续快聊", "Continue")
+              : debate.studio?.quick
+                ? tr("发送", "Send")
+                : followUpMode === "debate"
+                  ? tr(`辩论 ${extraRounds} 轮`, `Run ${extraRounds}R`)
+                  : tr("发送", "Send")}
           </button>
         </div>
       </footer>

@@ -419,3 +419,105 @@ export function buildChatPrompts(debate: DebateRecord, p: ParticipantConfig, his
   ].filter(Boolean).join("\n\n");
   return { systemPrompt, userPrompt, archive };
 }
+
+export interface ChairDispatch {
+  rounds: number;
+  focus: string;
+}
+
+export function parseChairDispatch(raw: string): { cleanContent: string; dispatch: ChairDispatch | null } {
+  const text = raw.trim();
+  const re = /(?:^|\n)DISPATCH_DEBATE:\s*(\{[\s\S]*\})\s*$/;
+  const match = text.match(re);
+  if (!match || match.index === undefined) {
+    return { cleanContent: text, dispatch: null };
+  }
+  const cleanContent = text.slice(0, match.index).trim();
+  try {
+    const parsed = JSON.parse(match[1]) as { rounds?: unknown; focus?: unknown };
+    const rawRounds = typeof parsed.rounds === "number" ? Math.round(parsed.rounds) : 0;
+    if (!Number.isFinite(rawRounds) || rawRounds < 1) {
+      return { cleanContent: cleanContent || text, dispatch: null };
+    }
+    const rounds = Math.min(3, Math.max(1, rawRounds));
+    const focus = typeof parsed.focus === "string" ? parsed.focus.trim().slice(0, 600) : "";
+    return { cleanContent, dispatch: { rounds, focus } };
+  } catch {
+    return { cleanContent: text, dispatch: null };
+  }
+}
+
+export function buildChairQaPrompts(
+  debate: DebateRecord,
+  allTurns: TurnRecord[],
+  userMessage: string,
+  allowDispatch: boolean,
+  projectMemoryBlock?: string
+) {
+  const isEn = debate.language === "en";
+  const doneTurns = allTurns.filter((t) => t.status === "done");
+  const priorRoundSummary = publicNotes(
+    debate,
+    doneTurns.filter((t) => t.roundType === "opening" || t.roundType === "debate")
+  );
+  const qaHistory = doneTurns
+    .filter(
+      (t) =>
+        t.roundType === "chair_chat" ||
+        (t.roundType === "human" && t.anonymousLabel === "to_chair")
+    )
+    .slice(-12);
+
+  const qaBlock = qaHistory.length
+    ? qaHistory
+        .map((t) =>
+          t.roundType === "human"
+            ? `${isEn ? "User" : "用户"}: ${t.content.trim()}`
+            : `${isEn ? "Chair" : "主持人"}: ${t.content.trim()}`
+        )
+        .join("\n\n")
+    : "";
+
+  const systemPrompt = isEn
+    ? [
+        `You are the Chair / Chief Synthesizer of this roundtable debate, now continuing a follow-up discussion with the user.`,
+        `Ground your answer in the final synthesis, agreed points, open disagreements, and evidence from the debate.`,
+        allowDispatch
+          ? [
+              `You can dynamically decide how to handle the user's message:`,
+              `- If the user is asking a question, seeking clarification, comparing trade-offs, or brainstorming 1-on-1, answer directly and thoroughly in clear Markdown. Do NOT append any directive line.`,
+              `- If the user asks the panel models to debate further, test a new constraint, challenge a conclusion, or if multi-model re-examination is clearly needed, reply with a concise 1-2 sentence orchestration plan (stating how many rounds and what focus), and end your reply with a final line:`,
+              `DISPATCH_DEBATE: {"rounds": 1, "focus": "<specific instruction for the panel>"}`,
+              `(rounds must be an integer 1 to 3.)`,
+            ].join("\n")
+          : `Answer the user directly 1-on-1 in clear Markdown. Do NOT schedule extra debate rounds or output any DISPATCH_DEBATE directive.`,
+      ].join("\n")
+    : [
+        `你是本场圆桌讨论的主持人兼首席综合官（Chair / Synthesizer），现在正在与用户进行后续沟通。`,
+        `请紧扣最终综合方案、已达成的共识、未决分歧与各方论据作答。`,
+        allowDispatch
+          ? [
+              `你可以由自己动态决定如何响应用户的指令：`,
+              `- 如果用户是在提问、追问细节、权衡取舍或与你一对一深入探讨，请直接用清晰的 Markdown 详尽回答，**不要**附加任何调度指令。`,
+              `- 如果用户明确希望各模型继续辩论、引入新硬性约束推翻原方案、或确实需要多模型再次交叉质询，请先用 1–2 句话简明说明你打算安排几轮及讨论重点，并在回复的**最后一行**严格输出：`,
+              `DISPATCH_DEBATE: {"rounds": 1, "focus": "<给参会模型本轮的聚焦指令>"}`,
+              `（rounds 为 1 到 3 的整数。）`,
+            ].join("\n")
+          : `请直接与用户进行高质量的一对一回答（清晰 Markdown），**不要**安排额外辩论轮次，也不要输出任何 DISPATCH_DEBATE 指令。`,
+      ].join("\n");
+
+  const userPrompt = [
+    formatContextBlock(debate),
+    memoryBlock(projectMemoryBlock),
+    debate.synthesisContent
+      ? `## ${isEn ? "Latest Final Synthesis" : "当前最终综合方案"}\n${debate.synthesisContent.slice(0, 12000)}`
+      : "",
+    priorRoundSummary,
+    qaBlock ? `## ${isEn ? "Prior Chair Q&A" : "此前与主持人对话"}\n${qaBlock}` : "",
+    `## ${isEn ? "User's Latest Message" : "用户最新消息"}\n${userMessage.trim()}`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
+  return { systemPrompt, userPrompt };
+}

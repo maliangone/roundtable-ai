@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import {
   isValidReasoningEffort,
   type AdapterEvent,
+  type ChairFollowUpMode,
   type DebateLanguage,
   type DebateRecord,
   DebateStatus,
@@ -42,7 +43,14 @@ import {
   parseMemoryUpdates,
 } from "../project/memory.ts";
 import { evaluateConsensus, mergeCitations, parseStance } from "./consensus.ts";
-import { buildChatPrompts, buildDebatePrompts, buildOpeningPrompts, buildSynthesisPrompts } from "./prompts.ts";
+import {
+  buildChairQaPrompts,
+  buildChatPrompts,
+  buildDebatePrompts,
+  buildOpeningPrompts,
+  buildSynthesisPrompts,
+  parseChairDispatch,
+} from "./prompts.ts";
 
 export interface SsePayload {
   type: string;
@@ -384,6 +392,302 @@ export class DebateManager {
     const round = debate.currentRound + 1;
     const p = this.runLoop(id, round, round, state.controller.signal, token).finally(() => this.cleanupIfIdle(id, p));
     state.runningPromise = p;
+  }
+
+  chairFollowUp(
+    debateId: string,
+    message: string,
+    mode: ChairFollowUpMode = "auto",
+    extraRounds = 1
+  ): TurnRecord {
+    const debate = getDebateById(debateId);
+    if (!debate) throw new Error("未找到该讨论");
+    if (this.isRunning(debateId)) throw new Error("当前讨论正在运行中，请先等待本轮完成或停止");
+
+    if (mode === "debate") {
+      return this.interjectAndContinue(debateId, message, Math.min(Math.max(extraRounds, 1), 4));
+    }
+
+    const baseRound = Math.max(debate.currentRound, 1);
+    const prevStatus = debate.status;
+    const isEn = debate.language === "en";
+    const chairConfig =
+      (debate.synthesizer && this.providerLookup(debate.synthesizer.providerId)?.enabled
+        ? debate.synthesizer
+        : debate.participants.find((p) => this.providerLookup(p.providerId)?.enabled)) ??
+      debate.synthesizer ??
+      debate.participants[0];
+
+    if (!chairConfig) throw new Error("未找到可用的主持人模型");
+
+    const userTurn = insertTurn({
+      id: randomUUID(),
+      debateId,
+      roundNumber: baseRound,
+      roundType: "human",
+      participantId: null,
+      providerId: null,
+      model: null,
+      displayName: isEn ? "You" : "你",
+      anonymousLabel: "to_chair",
+      content: message.trim(),
+      rawContent: message.trim(),
+      stance: null,
+      toolEvents: [],
+      citations: [],
+      status: "done",
+      errorMessage: null,
+      durationMs: 0,
+    });
+
+    const state = this.getOrCreateState(debateId);
+    const token = ++state.runToken;
+    state.controller = new AbortController();
+    updateDebate(debateId, { status: "running" });
+    this.emit(debateId, "turn_done", { turn: userTurn });
+
+    const signal = state.controller.signal;
+    const p = this.runChairQa(
+      debateId,
+      chairConfig,
+      message.trim(),
+      mode === "auto",
+      prevStatus,
+      baseRound,
+      signal,
+      token
+    ).finally(() => this.cleanupIfIdle(debateId, p));
+    state.runningPromise = p;
+
+    return userTurn;
+  }
+
+  private async runChairQa(
+    debateId: string,
+    chairConfig: ParticipantConfig,
+    userMessage: string,
+    allowDispatch: boolean,
+    prevStatus: DebateStatus,
+    baseRound: number,
+    signal: AbortSignal,
+    token: number
+  ) {
+    const state = this.getOrCreateState(debateId);
+    const debate = getDebateById(debateId);
+    if (!debate) return;
+    const provider = this.providerLookup(chairConfig.providerId);
+    if (!provider) {
+      updateDebate(debateId, { status: "error" });
+      this.emit(debateId, "debate_error", { message: `未找到主持人服务商: ${chairConfig.providerId}` });
+      return;
+    }
+
+    const isEn = debate.language === "en";
+    const chairTurn = insertTurn({
+      id: randomUUID(),
+      debateId,
+      roundNumber: baseRound,
+      roundType: "chair_chat",
+      participantId: chairConfig.id,
+      providerId: chairConfig.providerId,
+      model: chairConfig.model,
+      displayName: isEn
+        ? `${chairConfig.displayName} · Chair`
+        : `${chairConfig.displayName} · 主持人`,
+      anonymousLabel: null,
+      content: "",
+      rawContent: "",
+      stance: null,
+      toolEvents: [],
+      citations: [],
+      status: "streaming",
+      errorMessage: null,
+      durationMs: 0,
+    });
+
+    const liveBuffer: LiveTurnBuffer = { token, content: "", rawContent: "", toolEvents: [] };
+    state.liveTurns.set(chairTurn.id, liveBuffer);
+    this.emit(debateId, "turn_start", { turn: chairTurn });
+
+    const startMs = Date.now();
+    const allTurns = listTurnsByDebate(debateId);
+    const memoryBlock =
+      debate.projectId && debate.useProjectMemory
+        ? buildProjectMemoryContext(
+            debate.projectId,
+            makeModelKey(chairConfig.providerId, chairConfig.model)
+          )
+        : "";
+    const prompts = buildChairQaPrompts(debate, allTurns, userMessage, allowDispatch, memoryBlock);
+
+    let rawContent = "";
+    const marker = "DISPATCH_DEBATE:";
+    const toolEvents: ToolEvent[] = [];
+    const toolMap = new Map<string, ToolEvent>();
+
+    try {
+      const result = await this.callFor(debate, baseRound, chairTurn.id)("host", {
+        provider,
+        model: chairConfig.model,
+        systemPrompt: prompts.systemPrompt,
+        userPrompt: prompts.userPrompt,
+        searchMode: "off",
+        searchSettings: this.settingsLookup().search,
+        reasoningEffort: chairConfig.reasoningEffort,
+        signal,
+        onEvent: (ev) => {
+          if (state.runToken !== token) return;
+          if (ev.type === "delta") {
+            rawContent += ev.text;
+            const cutIdx = rawContent.indexOf(marker);
+            const visible = cutIdx >= 0 ? rawContent.slice(0, cutIdx).trimEnd() : rawContent;
+            const prevVisible = liveBuffer.content;
+            liveBuffer.content = visible;
+            liveBuffer.rawContent = rawContent;
+            if (visible.length > prevVisible.length && visible.startsWith(prevVisible)) {
+              this.emit(debateId, "turn_delta", {
+                turnId: chairTurn.id,
+                roundNumber: baseRound,
+                delta: visible.slice(prevVisible.length),
+              });
+            }
+          } else if (ev.type === "tool_start") {
+            const item: ToolEvent = {
+              id: ev.id,
+              name: ev.name,
+              input: ev.input,
+              isNative: ev.isNative,
+              status: "running",
+              startedAt: Date.now(),
+            };
+            toolMap.set(ev.id, item);
+            toolEvents.push(item);
+            liveBuffer.toolEvents = toolEvents;
+            this.emit(debateId, "tool_start", { turnId: chairTurn.id, toolEvent: item });
+          } else if (ev.type === "tool_result") {
+            const existing = toolMap.get(ev.id);
+            if (existing) {
+              existing.summary = ev.summary;
+              existing.urls = ev.urls;
+              existing.status = ev.error ? "error" : "done";
+              existing.endedAt = Date.now();
+              liveBuffer.toolEvents = toolEvents;
+              this.emit(debateId, "tool_result", { turnId: chairTurn.id, toolEvent: existing });
+            }
+          }
+        },
+      });
+
+      const finalRaw = (result.text || rawContent).trim();
+      const parsed = allowDispatch
+        ? parseChairDispatch(finalRaw)
+        : { cleanContent: finalRaw, dispatch: null };
+      const finalText =
+        parsed.cleanContent ||
+        (parsed.dispatch
+          ? isEn
+            ? `Scheduling ${parsed.dispatch.rounds} additional round(s) with the panel.`
+            : `正在安排各模型再进行 ${parsed.dispatch.rounds} 轮聚焦讨论。`
+          : "");
+      const durationMs = Date.now() - startMs;
+
+      if (state.liveTurns.get(chairTurn.id)?.token === token) state.liveTurns.delete(chairTurn.id);
+      if (state.runToken !== token) return;
+
+      updateTurn(chairTurn.id, {
+        content: finalText,
+        rawContent: finalRaw,
+        toolEvents: result.toolEvents,
+        citations: result.citations,
+        status: "done",
+        durationMs,
+        usage: result.usage ?? null,
+      });
+
+      const doneChairTurn: TurnRecord = {
+        ...chairTurn,
+        content: finalText,
+        rawContent: finalRaw,
+        toolEvents: result.toolEvents,
+        citations: result.citations,
+        status: "done",
+        durationMs,
+        usage: result.usage ?? null,
+      };
+      this.emit(debateId, "turn_done", { turn: doneChairTurn });
+
+      if (parsed.dispatch) {
+        const nextRound = Math.max(debate.currentRound + 1, 2);
+        const loopEndRound = nextRound + parsed.dispatch.rounds - 1;
+        const focusNote = parsed.dispatch.focus
+          ? `\n[${isEn ? "Chair Focus" : "主持人调度重点"}] ${parsed.dispatch.focus}`
+          : "";
+        const dispatchHuman = insertTurn({
+          id: randomUUID(),
+          debateId,
+          roundNumber: nextRound,
+          roundType: "human",
+          participantId: null,
+          providerId: null,
+          model: null,
+          displayName: isEn ? "Chair Dispatch" : "主持人调度",
+          anonymousLabel: null,
+          content: `${userMessage}${focusNote}`,
+          rawContent: `${userMessage}${focusNote}`,
+          stance: null,
+          toolEvents: [],
+          citations: [],
+          status: "done",
+          errorMessage: null,
+          durationMs: 0,
+        });
+        updateDebate(debateId, {
+          status: "running",
+          maxRounds: Math.max(debate.maxRounds, loopEndRound),
+          currentRound: nextRound,
+        });
+        this.emit(debateId, "turn_done", { turn: dispatchHuman });
+        await this.runLoop(debateId, nextRound, loopEndRound, signal, token);
+        return;
+      }
+
+      const restoredStatus: DebateStatus =
+        prevStatus === "consensus" || prevStatus === "deadlock" ? prevStatus : "deadlock";
+      updateDebate(debateId, { status: restoredStatus });
+      this.emit(debateId, "debate_done", { status: restoredStatus });
+    } catch (err) {
+      const durationMs = Date.now() - startMs;
+      const msg = signal.aborted ? "已取消" : err instanceof Error ? err.message : String(err);
+      if (state.liveTurns.get(chairTurn.id)?.token === token) state.liveTurns.delete(chairTurn.id);
+      if (state.runToken !== token) return;
+      updateTurn(chairTurn.id, {
+        content: rawContent,
+        rawContent,
+        status: "error",
+        errorMessage: msg,
+        durationMs,
+      });
+      this.emit(debateId, "turn_done", {
+        turn: {
+          ...chairTurn,
+          content: rawContent,
+          rawContent,
+          status: "error",
+          errorMessage: msg,
+          durationMs,
+        },
+      });
+      if (signal.aborted) {
+        updateDebate(debateId, { status: "cancelled" });
+        this.emit(debateId, "debate_done", { status: "cancelled" });
+        return;
+      }
+      const restoredStatus: DebateStatus =
+        prevStatus === "consensus" || prevStatus === "deadlock" ? prevStatus : "error";
+      updateDebate(debateId, { status: restoredStatus });
+      this.emit(debateId, "debate_error", { message: msg });
+      this.emit(debateId, "debate_done", { status: restoredStatus });
+    }
   }
 
   private finalizeStreamingTurns(debateId: string, reason: string) {
