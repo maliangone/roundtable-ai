@@ -12,7 +12,9 @@ import { runOpenAIResponses } from "./openai-responses.ts";
 export function runModel(input: ModelRunInput): Promise<ModelRunResult> {
   switch (input.provider.protocol) {
     case "claude-cli":
-      return cliSessions.run(input, runClaudeCli);
+      return process.env.ROUNDTABLE_CLAUDE_RESUME === "1"
+        ? cliSessions.run(input, runClaudeCli)
+        : runClaudeCli(input);
     case "codex-cli":
       return process.env.ROUNDTABLE_CODEX_RESUME === "1"
         ? cliSessions.run(input, runCodexCli)

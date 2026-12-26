@@ -1,3 +1,4 @@
+import { runClaudePrint } from "../providers/adapters/claude-cli.ts";
 import { buildCodexCliArgs } from "../providers/adapters/codex-cli.ts";
 import { buildAntigravityCliArgs } from "../providers/adapters/antigravity-cli.ts";
 import { DEFAULT_SETTINGS } from "../db.ts";
@@ -157,4 +158,82 @@ test("a change to reasoning effort starts a clean session with the public snapsh
     expect(children[0].dead).toBe(true);
     expect(result.text).toBe("1:snapshot + budget");
   } finally { pool.clear(); }
+});
+
+// A local print-mode child requires EOF, reports its arguments, and simulates
+// restored spend. It never launches a model or reads a real transcript.
+const claudeFixture = [process.execPath, "-e", `
+  const prompt = await Bun.stdin.text();
+  const args = process.argv.slice(1);
+  const resume = args.includes("--resume");
+  const flag = resume ? "--resume" : "--session-id";
+  const session_id = args.includes(flag) ? args[args.indexOf(flag) + 1] : crypto.randomUUID();
+  if (resume && (prompt.endsWith("missing") || prompt.endsWith("quota"))) {
+    const result = prompt.endsWith("quota") ? "Weekly quota reached" : "No conversation found with session ID";
+    console.log(JSON.stringify({type: "result", session_id, is_error: true, result}));
+    process.exit(1);
+  }
+  console.log(JSON.stringify({type: "system", subtype: "init", session_id}));
+  console.log(JSON.stringify({
+    type: "result", session_id, is_error: false, result: JSON.stringify({args, prompt, session_id}),
+    total_cost_usd: resume ? 0.75 : 0.5, usage: {input_tokens: 7, cache_read_input_tokens: 12, output_tokens: 2}
+  }));
+`, "--"];
+
+function claudeInput(n: number, seat = "a") {
+  const request = input(n, seat);
+  request.provider.protocol = "claude-cli";
+  request.model = "haiku";
+  request.reasoningEffort = "low";
+  return request;
+}
+
+test("Claude print resumes only its own UUID, sends plain stdin and reports incremental spend", async () => {
+  const pool = new SeatSessions();
+  const run = (request: ModelRunInput, session?: CliSession) => runClaudePrint(claudeFixture, request, session);
+  try {
+    const first = JSON.parse((await pool.run(claudeInput(0), run)).text);
+    const other = JSON.parse((await pool.run(claudeInput(0, "b"), run)).text);
+    expect(first.session_id).not.toBe(other.session_id);
+    expect(first.args).toContain("--session-id");
+    expect(first.args).not.toContain("--no-session-persistence");
+    const result = await pool.run(claudeInput(1), run);
+    const next = JSON.parse(result.text);
+    expect(next.args).toEqual([
+      "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+      "--resume", first.session_id, "--model", "haiku", "--effort", "low", "--tools", "",
+    ]);
+    expect(next.prompt).toBe("<instructions>\nrules\n</instructions>\n\nnew + budget");
+    expect(result.usage).toMatchObject({ costUsd: 0.25, inputTokens: 19, cachedInputTokens: 12 });
+    const isolated = JSON.parse((await pool.run({ ...claudeInput(2), seat: undefined }, run)).text);
+    expect(isolated.args).toContain("--no-session-persistence");
+    expect(isolated.args).not.toContain("--resume");
+  } finally { pool.clear(); }
+});
+
+test("Claude missing transcript rebuilds once, quota errors never replay", async () => {
+  for (const failure of ["missing", "quota"]) {
+    let calls = 0;
+    const pool = new SeatSessions();
+    const run = (request: ModelRunInput, session?: CliSession) => {
+      calls++;
+      return runClaudePrint(claudeFixture, request, session);
+    };
+    try {
+      await pool.run(claudeInput(0), run);
+      const request = claudeInput(1);
+      request.seat!.continuation = failure;
+      request.userPrompt = request.seat!.original;
+      const pending = pool.run(request, run);
+      if (failure === "quota") {
+        await expect(pending).rejects.toThrow("Weekly quota reached");
+        expect(calls).toBe(2);
+      } else {
+        const rebuilt = JSON.parse((await pending).text);
+        expect(rebuilt.prompt).toEndWith("snapshot");
+        expect(rebuilt.args).toContain("--no-session-persistence");
+        expect(calls).toBe(3);
+      }
+    } finally { pool.clear(); }
+  }
 });

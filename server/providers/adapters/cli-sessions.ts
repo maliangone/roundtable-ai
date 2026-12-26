@@ -72,6 +72,7 @@ export function startStream(cmd: string[]) {
 export interface CliSession {
   stream?: ReturnType<typeof startStream>;
   threadId?: string;
+  claudeCost?: number;
   counters?: Record<string, number>;
 }
 
