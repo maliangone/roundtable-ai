@@ -67,6 +67,8 @@ export default function App() {
   const eventSourceRef = useRef<EventSource | null>(null);
   const activeDebateIdRef = useRef<string | null>(null);
   const debateCacheRef = useRef<Map<string, { debate: Debate; turns: Turn[] }>>(new Map());
+  // Ignore late HTTP snapshots after a newer snapshot request or stream event.
+  const snapshotVersion = useRef(0);
   const lastSseEventAtRef = useRef<number>(0);
   const runningRef = useRef<boolean>(false);
   activeDebateIdRef.current = activeDebateId;
@@ -170,6 +172,7 @@ export default function App() {
     eventSourceRef.current = es;
 
     const parse = (e: MessageEvent) => {
+      snapshotVersion.current++;
       lastSseEventAtRef.current = Date.now();
       try {
         return JSON.parse(e.data) as Record<string, unknown>;
@@ -178,13 +181,14 @@ export default function App() {
       }
     };
 
+    const initialVersion = ++snapshotVersion.current;
     // Fetch regular JSON snapshot in parallel so reverse-proxy SSE buffering never causes blank screens
     api
       .getDebate(activeDebateId)
       .then((res) => {
         if (disposed || activeDebateIdRef.current !== activeDebateId) return;
         gotHttpSnapshot = true;
-        if (!gotSnapshot) {
+        if (!gotSnapshot && initialVersion === snapshotVersion.current) {
           const { turns: fetchedTurns = [], ...debateMeta } = res.debate;
           debateCacheRef.current.set(activeDebateId, { debate: debateMeta, turns: fetchedTurns });
           setActiveDebate(debateMeta);
@@ -193,7 +197,7 @@ export default function App() {
         }
       })
       .catch(() => {
-        if (disposed) return;
+        if (disposed || initialVersion !== snapshotVersion.current) return;
         httpFailed = true;
         if (!gotSnapshot && activeDebateIdRef.current === activeDebateId) {
           es.close();
@@ -409,7 +413,8 @@ export default function App() {
     es.addEventListener("debate_error", (e) => {
       const data = parse(e as MessageEvent);
       setRunning(false);
-      setActiveDebate((prev) => (prev ? { ...prev, status: "error" } : prev));
+      const status = (data.status ?? "error") as DebateStatus;
+      setActiveDebate((prev) => (prev ? { ...prev, status } : prev));
       showToast(
         tr(
           `讨论出错：${String(data.message ?? "未知错误")}`,
@@ -422,6 +427,7 @@ export default function App() {
 
     return () => {
       disposed = true;
+      snapshotVersion.current++;
       es.close();
     };
   }, [activeDebateId, streamKey, refreshDebates, showToast]);
@@ -433,10 +439,12 @@ export default function App() {
     const timer = setInterval(() => {
       if (activeDebateIdRef.current !== id) return;
       if (Date.now() - lastSseEventAtRef.current < 3000) return;
+      const version = snapshotVersion.current;
       api
         .getDebate(id)
         .then((res) => {
-          if (activeDebateIdRef.current !== id) return;
+          if (activeDebateIdRef.current !== id || version !== snapshotVersion.current) return;
+          snapshotVersion.current++;
           const { turns: fetchedTurns = [], ...debateMeta } = res.debate;
           setActiveDebate(debateMeta);
           setTurns(fetchedTurns);
@@ -456,10 +464,12 @@ export default function App() {
       if (document.visibilityState !== "visible") return;
       const id = activeDebateIdRef.current;
       if (!id) return;
+      const version = snapshotVersion.current;
       api
         .getDebate(id)
         .then((res) => {
-          if (activeDebateIdRef.current !== id) return;
+          if (activeDebateIdRef.current !== id || version !== snapshotVersion.current) return;
+          snapshotVersion.current++;
           const { turns: fetchedTurns = [], ...debateMeta } = res.debate;
           setActiveDebate(debateMeta);
           setTurns(fetchedTurns);

@@ -124,6 +124,13 @@ interface ActiveDebateState {
   liveTurns: Map<string, LiveTurnBuffer>;
 }
 
+// Only the explicit dispatch turn crosses from chair Q&A to the panel.
+function listPanelTurns(debateId: string): TurnRecord[] {
+  return listTurnsByDebate(debateId).filter(t =>
+    t.roundType !== "chair_chat" && !(t.roundType === "human" && t.anonymousLabel === "to_chair")
+  );
+}
+
 export class DebateManager {
   private active = new Map<string, ActiveDebateState>();
   private runner: ModelRunner;
@@ -412,14 +419,13 @@ export class DebateManager {
     const prevStatus = debate.status;
     const isEn = debate.language === "en";
     const chairConfig =
-      (debate.synthesizer && this.providerLookup(debate.synthesizer.providerId)?.enabled
+      debate.synthesizer && this.providerLookup(debate.synthesizer.providerId)?.enabled
         ? debate.synthesizer
-        : debate.participants.find((p) => this.providerLookup(p.providerId)?.enabled)) ??
-      debate.synthesizer ??
-      debate.participants[0];
+        : debate.participants.find((p) => this.providerLookup(p.providerId)?.enabled);
 
     if (!chairConfig) throw new Error("未找到可用的主持人模型");
 
+    const priorTurns = listTurnsByDebate(debateId);
     const userTurn = insertTurn({
       id: randomUUID(),
       debateId,
@@ -450,6 +456,7 @@ export class DebateManager {
     const p = this.runChairQa(
       debateId,
       chairConfig,
+      priorTurns,
       message.trim(),
       mode === "auto",
       prevStatus,
@@ -465,6 +472,7 @@ export class DebateManager {
   private async runChairQa(
     debateId: string,
     chairConfig: ParticipantConfig,
+    priorTurns: TurnRecord[],
     userMessage: string,
     allowDispatch: boolean,
     prevStatus: DebateStatus,
@@ -510,7 +518,6 @@ export class DebateManager {
     this.emit(debateId, "turn_start", { turn: chairTurn });
 
     const startMs = Date.now();
-    const allTurns = listTurnsByDebate(debateId);
     const memoryBlock =
       debate.projectId && debate.useProjectMemory
         ? buildProjectMemoryContext(
@@ -518,7 +525,7 @@ export class DebateManager {
             makeModelKey(chairConfig.providerId, chairConfig.model)
           )
         : "";
-    const prompts = buildChairQaPrompts(debate, allTurns, userMessage, allowDispatch, memoryBlock);
+    const prompts = buildChairQaPrompts(debate, priorTurns, userMessage, allowDispatch, memoryBlock);
 
     let rawContent = "";
     const marker = "DISPATCH_DEBATE:";
@@ -652,7 +659,7 @@ export class DebateManager {
       }
 
       const restoredStatus: DebateStatus =
-        prevStatus === "consensus" || prevStatus === "deadlock" ? prevStatus : "deadlock";
+        prevStatus === "running" ? "deadlock" : prevStatus;
       updateDebate(debateId, { status: restoredStatus });
       this.emit(debateId, "debate_done", { status: restoredStatus });
     } catch (err) {
@@ -683,9 +690,9 @@ export class DebateManager {
         return;
       }
       const restoredStatus: DebateStatus =
-        prevStatus === "consensus" || prevStatus === "deadlock" ? prevStatus : "error";
+        prevStatus === "running" ? "error" : prevStatus;
       updateDebate(debateId, { status: restoredStatus });
-      this.emit(debateId, "debate_error", { message: msg });
+      this.emit(debateId, "debate_error", { message: msg, status: restoredStatus });
       this.emit(debateId, "debate_done", { status: restoredStatus });
     }
   }
@@ -811,7 +818,7 @@ export class DebateManager {
       usage: null,
     };
 
-    const transcript = listTurnsByDebate(debateId);
+    const transcript = listPanelTurns(debateId);
     const historyTurns = debate.studio?.quick
       ? transcript.slice(0, transcript.findIndex(t => t.id === target.id))
       : transcript.filter(t => t.id !== target.id);
@@ -831,7 +838,7 @@ export class DebateManager {
         );
         if (state.runToken !== token) return;
         // Recompute consensus on the latest debate round so status never goes stale (#8)
-        const latestTurns = listTurnsByDebate(debateId);
+        const latestTurns = listPanelTurns(debateId);
         const latestDebateRound = latestTurns
           .filter((t) => t.roundType === "debate")
           .reduce((max, t) => Math.max(max, t.roundNumber), 0);
@@ -901,7 +908,7 @@ export class DebateManager {
     try {
       const debate = getDebateById(debateId);
       if (!debate) return;
-      const allTurns = listTurnsByDebate(debateId);
+      const allTurns = listPanelTurns(debateId);
       // Evaluate the LATEST attempted discussion round (including failed turns), NEVER an earlier round (High #4)
       const latestAttemptedRound = allTurns
         .filter((t) => t.roundType === "opening" || t.roundType === "debate")
@@ -975,7 +982,7 @@ export class DebateManager {
         this.emit(debateId, "round_start", { roundNumber: round, roundType, maxRounds });
 
         state.jobs = new Map();
-        const historyTurns = listTurnsByDebate(debateId);
+        const historyTurns = listPanelTurns(debateId);
         const settled = await Promise.allSettled(
           debate.participants.map(p => this.executeParticipantTurn(debate, p, historyTurns, round, roundType, signal, token))
         );
@@ -1014,7 +1021,7 @@ export class DebateManager {
 
       const latestDebate = getDebateById(debateId);
       if (!latestDebate) return;
-      const allTurns = listTurnsByDebate(debateId);
+      const allTurns = listPanelTurns(debateId);
       await this.executeSynthesis(latestDebate, allTurns, consensusReached, openDisagreements, signal, token);
 
       if (state.runToken !== token) return;
@@ -1048,7 +1055,7 @@ export class DebateManager {
     let completed = 0;
     try {
       for (let i = 0; i < CHAT.turns && !stale(); i++) {
-        const history = listTurnsByDebate(id);
+        const history = listPanelTurns(id);
         const speaker = nextSpeaker(debate, history, suggested, round);
         const turn = await this.executeParticipantTurn(debate, speaker, history, round, roundType, signal, token);
         if (stale()) return;
@@ -1062,7 +1069,7 @@ export class DebateManager {
           if (stale()) return;
         }
         // An interjection overrides a pending stop but never replenishes the budget.
-        const last = listTurnsByDebate(id).at(-1);
+        const last = listPanelTurns(id).at(-1);
         const heardAll = new Set([...history, turn].filter(t => t.roundNumber === round && t.status === "done" &&
           t.participantId && t.roundType !== "synthesis").map(t => t.participantId)).size === debate.participants.length;
         if (suggested === "STOP" && last?.roundType !== "human" && (!debate.studio?.scoring || heardAll)) break;
@@ -1080,7 +1087,7 @@ export class DebateManager {
     const chair = debate.synthesizer ?? debate.participants[0];
     const provider = this.providerLookup(chair.providerId);
     if (!provider?.enabled) return;
-    const transcript = listTurnsByDebate(debate.id);
+    const transcript = listPanelTurns(debate.id);
     const last = transcript.findLast(t => t.roundNumber === round && t.participantId && t.status === "done");
     if (!last) return;
     try {

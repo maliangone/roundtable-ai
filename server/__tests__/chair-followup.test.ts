@@ -5,10 +5,12 @@ import {
   DEFAULT_SETTINGS,
   createDebate,
   getDebateById,
+  getProviderById,
   insertTurn,
   listTurnsByDebate,
   setDbForTesting,
   upsertProvider,
+  updateDebate,
 } from "../db.ts";
 import { DebateManager } from "../debate/engine.ts";
 import { parseChairDispatch } from "../debate/prompts.ts";
@@ -175,6 +177,73 @@ describe("Chair follow-up flows & SSE/export endpoints", () => {
     const chairTurn = turns.find((t) => t.roundType === "chair_chat");
     expect(chairTurn?.content).toBe("SQLite WAL 适合单机并发读，写入需串行化。");
     expect(chairTurn?.usage?.outputTokens).toBe(40);
+  });
+
+  test("chair history stays out of panel prompts and each new question appears once", async () => {
+    const debate = seedFinishedDebate();
+    const prompts: string[] = [];
+    const runner: ModelRunner = async (input) => {
+      prompts.push(input.userPrompt);
+      return { text: prompts.length === 1 ? "private-answer" : "ok", toolEvents: [], citations: [] };
+    };
+    const mgr = new DebateManager({ runner, settingsLookup: () => DEFAULT_SETTINGS });
+    mgr.chairFollowUp(debate.id, "private-question", "chair");
+    await mgr.waitForCompletion(debate.id);
+    mgr.chairFollowUp(debate.id, "second-question", "chair");
+    await mgr.waitForCompletion(debate.id);
+    mgr.chairFollowUp(debate.id, "public-guidance", "debate");
+    await mgr.waitForCompletion(debate.id);
+
+    expect(prompts[1]).toContain("private-answer");
+    expect(prompts[1]).toContain("private-question");
+    expect(prompts.length).toBe(5);
+    for (const prompt of prompts.slice(2)) {
+      expect(prompt).toContain("public-guidance");
+      expect(prompt).not.toContain("private-question");
+      expect(prompt).not.toContain("second-question");
+      expect(prompt).not.toContain("private-answer");
+    }
+    expect(prompts[0].split("private-question").length).toBe(2);
+    expect(prompts[1].split("second-question").length).toBe(2);
+  });
+
+  test("chair Q&A preserves a cancelled session", async () => {
+    const debate = seedFinishedDebate();
+    updateDebate(debate.id, { status: "cancelled" });
+    const mgr = new DebateManager({
+      runner: async () => ({ text: "ok", toolEvents: [], citations: [] }),
+      settingsLookup: () => DEFAULT_SETTINGS,
+    });
+    mgr.chairFollowUp(debate.id, "check", "chair");
+    await mgr.waitForCompletion(debate.id);
+    expect(getDebateById(debate.id)?.status).toBe("cancelled");
+  });
+
+  test("disabled providers cannot receive follow-ups", () => {
+    const debate = seedFinishedDebate();
+    const mgr = new DebateManager({
+      providerLookup: id => ({ ...getProviderById(id)!, enabled: false }),
+      runner: async () => { throw new Error("unexpected model call"); },
+    });
+    expect(() => mgr.chairFollowUp(debate.id, "check", "chair")).toThrow("未找到可用的主持人模型");
+    expect(listTurnsByDebate(debate.id).length).toBe(1);
+  });
+
+  test("chair errors report the same session status to SSE and storage", async () => {
+    const debate = seedFinishedDebate();
+    const mgr = new DebateManager({
+      runner: async () => { throw new Error("offline"); },
+      settingsLookup: () => DEFAULT_SETTINGS,
+    });
+    let status: unknown;
+    const unsubscribe = mgr.subscribe(debate.id, event => {
+      if (event.type === "debate_error") status = event.status;
+    });
+    mgr.chairFollowUp(debate.id, "check", "chair");
+    await mgr.waitForCompletion(debate.id);
+    unsubscribe();
+    expect(status).toBe("consensus");
+    expect(getDebateById(debate.id)?.status).toBe("consensus");
   });
 
   test("mode=auto dispatches extra rounds when chair returns DISPATCH_DEBATE marker", async () => {
