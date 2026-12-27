@@ -92,7 +92,7 @@ export interface CreateDebateInput {
   topic: string;
   context?: string;
   maxRounds?: number;
-  studio?: { maskIdentities?: boolean; quick?: boolean; host?: boolean; scoring?: boolean; workerId?: string; workerModel?: string; audit?: boolean };
+  studio?: { maskIdentities?: boolean; quick?: boolean; useSeatEffort?: boolean; host?: boolean; scoring?: boolean; workerId?: string; workerModel?: string; audit?: boolean };
   anonymousMode?: boolean;
   searchMode?: SearchMode;
   language?: DebateLanguage;
@@ -259,7 +259,7 @@ export class DebateManager {
         ? provider.extra.userDefaultReasoningEffort
         : undefined;
       const requested = p.reasoningEffort ?? providerDefaultEffort;
-      const effectiveEffort = input.studio?.quick
+      const effectiveEffort = input.studio?.quick && !input.studio.useSeatEffort
         ? chatEffort(provider, { model: p.model, reasoningEffort: requested }) : requested;
       return {
         id: `p-${idx + 1}-${randomUUID().slice(0, 6)}`,
