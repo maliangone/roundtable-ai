@@ -401,6 +401,7 @@ export interface ModelRunInput {
 }
 
 export interface ModelRunResult {
+  markdownNote?: { title: string; body: string };
   text: string;
   toolEvents: ToolEvent[];
   citations: Citation[];

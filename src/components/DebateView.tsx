@@ -1,3 +1,4 @@
+import { MarkdownActions } from "./MarkdownActions.tsx";
 import { Brand, Avatar } from "./Identity.tsx";
 import { CHAT } from "../../shared/chat.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -6,13 +7,11 @@ import {
   AlertTriangle,
   ArrowDown,
   BookOpen,
-  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
-  Copy,
   Download,
   ExternalLink,
   GitCommitHorizontal,
@@ -326,7 +325,11 @@ function TurnCard({
                 )}
               </div>
             ) : turn.content ? (
-              <MarkdownView content={turn.content} />
+              <>
+                <MarkdownView content={turn.content} />
+                {turn.status === "done" && <div className="mt-3"><MarkdownActions text={turn.content}
+                  title={`R${turn.roundNumber}-${turn.anonymousLabel || turn.displayName}`} sources={[...turn.citations, ...turn.toolEvents.flatMap(e => e.status === "done" ? e.urls ?? [] : [])]}/></div>}
+              </>
             ) : turn.status === "streaming" ? (
               <div className="flex items-center gap-2 py-4 text-xs text-stone-400">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -449,7 +452,6 @@ export function DebateView({
   const [followUpMode, setFollowUpMode] = useState<ChairFollowUpMode>("auto");
   const [extraRounds, setExtraRounds] = useState(1);
   const [sending, setSending] = useState(false);
-  const [copied, setCopied] = useState(false);
   const [highlightedTurnId, setHighlightedTurnId] = useState<string | null>(null);
   const [selectedSynthIdx, setSelectedSynthIdx] = useState<number>(-1);
 
@@ -719,13 +721,6 @@ export function DebateView({
     });
   }
 
-  async function handleCopy() {
-    if (!synthMarkdown) return;
-    await navigator.clipboard.writeText(synthMarkdown);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
-  }
-
   const paused = !running && debate.studio?.quick && debate.status === "waiting_user";
   const batchCount = turns.filter(t => t.roundNumber === debate.currentRound && t.participantId && t.roundType !== "synthesis").length;
   async function handleInterject() {
@@ -888,16 +883,8 @@ export function DebateView({
               </button>
             )}
             {synthMarkdown && !running && <ReadAloud text={synthMarkdown} />}
-            {synthMarkdown && (
-              <button
-                type="button"
-                onClick={handleCopy}
-                className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-xs font-medium text-stone-700 hover:bg-stone-50 cursor-pointer"
-              >
-                {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                {copied ? tr("已复制", "Copied") : tr("复制", "Copy")}
-              </button>
-            )}
+            {synthMarkdown && <MarkdownActions key={activeSynthesisTurn?.id} text={synthMarkdown}
+              title={debate.title + tr("-总结", "-summary")} sources={synthSources}/>}
           </div>
         </div>
 
@@ -1400,7 +1387,8 @@ export function DebateView({
                               {t.errorMessage || tr("回复失败", "Reply failed")}
                             </div>
                           ) : t.content ? (
-                            <MarkdownView content={t.content} />
+                            <><MarkdownView content={t.content} />
+                          {t.status === "done" && t.content && <MarkdownActions text={t.content} title={tr("主持人回复", "Chair reply")} sources={t.citations}/>}</>
                           ) : (
                             <div className="flex items-center gap-2 text-xs text-stone-400">
                               <Loader2 className="h-3 w-3 animate-spin" />
@@ -1478,6 +1466,7 @@ export function DebateView({
                       >
                         <div className="mb-1 text-[11px] font-medium text-stone-700">{t.displayName}</div>
                         <MarkdownView content={t.content || ""} />
+                        {t.status === "done" && t.content && <MarkdownActions text={t.content} title={tr("主持人回复", "Chair reply")} sources={t.citations}/>}
                       </div>
                     )
                   )}

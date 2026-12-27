@@ -237,6 +237,10 @@ function initSchema(db: Database) {
   }
   const turnCols = db.query("PRAGMA table_info(turns)").all() as Array<{ name: string }>;
   const turnColNames = new Set(turnCols.map((c) => c.name));
+  if (!turnColNames.has("markdown_json")) {
+    db.exec("ALTER TABLE turns ADD COLUMN markdown_json TEXT;");
+  }
+  db.exec("CREATE INDEX IF NOT EXISTS idx_markdown_notes ON turns(provider_id, model, created_at DESC) WHERE markdown_json IS NOT NULL;");
   if (!turnColNames.has("usage_json")) {
     db.exec("ALTER TABLE turns ADD COLUMN usage_json TEXT;");
   }
@@ -676,6 +680,7 @@ export function insertTurn(t: Omit<TurnRecord, "createdAt"> & { createdAt?: numb
 export function updateTurn(
   id: string,
   patch: Partial<{
+    markdownNote: { title: string; body: string } | null;
     content: string;
     rawContent: string;
     stance: Stance | null;
@@ -689,6 +694,10 @@ export function updateTurn(
 ): void {
   const sets: string[] = [];
   const params: (string | number | null)[] = [];
+  if (patch.markdownNote !== undefined || patch.status === "streaming") {
+    sets.push("markdown_json = ?");
+    params.push(patch.markdownNote ? JSON.stringify(patch.markdownNote) : null);
+  }
   if (patch.content !== undefined) {
     sets.push("content = ?");
     params.push(patch.content);

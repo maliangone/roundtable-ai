@@ -1,3 +1,4 @@
+import { listProjectFiles, readProjectFile } from "./debate/files.ts";
 import { DEFAULT_LIMIT, GROUP_LIMIT, groupNamePattern, type GroupBook } from "../shared/groups.ts";
 import { leaders, scoreTable, type ChairCall } from "../shared/credits.ts";
 import { callDetail, listCalls } from "./debate/studio.ts";
@@ -719,6 +720,20 @@ export function createApp(opts?: {
   });
 
   // --- Debates ---
+
+  app.get("/api/projects/:id/files", c => {
+    const id = c.req.param("id");
+    if (!getProjectById(id)) return c.json({ error: "未找到该项目" }, 404);
+    c.header("Cache-Control", "no-store");
+    return c.json({ files: listProjectFiles(id) });
+  });
+
+  app.get("/api/projects/:id/files/:turn", c => {
+    const markdown = readProjectFile(c.req.param("id"), c.req.param("turn"), c.req.query("note") === "1");
+    if (!markdown) return c.json({ error: "文件不存在" }, 404);
+    c.header("Cache-Control", "no-store");
+    return c.json({ markdown });
+  });
 
   app.get("/api/debates", (c) => {
     const projectId = c.req.query("projectId") || null;

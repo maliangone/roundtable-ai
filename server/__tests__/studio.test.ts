@@ -1,3 +1,5 @@
+import { createProject, updateTurn } from "../db.ts";
+import { listProjectFiles, readProjectFile, priorNotes } from "../debate/files.ts";
 import { SeatSessions, SessionLost } from "../providers/adapters/cli-sessions.ts";
 import { beforeEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
@@ -777,4 +779,94 @@ test("ten parallel CLI seats resume with bounded peer text and keep full origina
     }
     expect(listTurnsByDebate(id)[0].content).toContain(body);
   } finally { pool.clear(); }
+});
+
+test("API and CLI seats can write separate Markdown notes without a helper or extra filesystem access", async () => {
+  createProject({ id: "p", name: "Research" });
+  const m = manager(async input => {
+    if (input.userPrompt.includes("No further tool requests.")) {
+      expect(input.userPrompt).toContain("Source notes");
+      return answer("Published answer");
+    }
+    if (!input.seat) return answer("Summary");
+    expect(input.systemPrompt).toContain("HELPER:markdown");
+    const text = "HELPER:markdown Research\n## Source notes\nSupporting evidence";
+    input.onEvent({ type: "delta", text });
+    return { ...answer(text), citations: [{ url: "https://example.org", title: "Reference" }] };
+  });
+  const { id } = m.createAndStartDebate({ ...config, projectId: "p", participants: [
+    { providerId: "a", model: "api-model" }, { providerId: "worker", model: "cli-model" },
+  ] });
+  await m.waitForCompletion(id);
+  const files = listProjectFiles("p");
+  const notes = files.filter(f => f.note);
+  expect(notes).toHaveLength(4);
+  expect(new Set(notes.map(f => f.folder)).size).toBe(2);
+  for (const file of notes) {
+    const note = readProjectFile("p", file.id, true)!;
+    expect(note).toContain("Source notes");
+    expect(note).toContain("https://example.org");
+    expect(note).not.toContain("credential-sentinel");
+    expect(readProjectFile("other", file.id, true)).toBeNull();
+    const reply = readProjectFile("p", file.id, false)!;
+    expect(reply).toContain("Published answer");
+    expect(reply).not.toContain("Source notes");
+  }
+  expect(priorNotes("p", id, "a", "api-model")).toHaveLength(0);
+  expect(priorNotes("p", "later", "a", "api-model")).toHaveLength(2);
+  expect(priorNotes("p", "later", "worker", "api-model")).toHaveLength(0);
+  expect(priorNotes("p", "later", "a", "other")).toHaveLength(0);
+  expect(priorNotes("other", "later", "a", "api-model")).toHaveLength(0);
+  const { createApp } = await import("../app.ts");
+  const app = createApp({ skipStartupDiscovery: true, serveStatic: false });
+  const path = "/api/projects/p/files";
+  const response = await app.request(path);
+  expect(await response.json()).toEqual({ files });
+  const url = path + "/" + notes[0].id + "?note=1";
+  expect(await (await app.request(url)).text()).toContain("Source notes");
+  expect((await app.request(url.replace("/p/", "/other/"))).status).toBe(404);
+  let retrieved = 0;
+  const reader = manager(async input => {
+    if (input.model === "api-model" && input.seat) {
+      if (input.userPrompt.includes("The helper has already run")) {
+        if (input.userPrompt.includes("Source notes")) retrieved++;
+      } else if (input.userPrompt.includes("N1")) return answer("HELPER:history N1");
+    }
+    return answer("ok");
+  });
+  const later = reader.createAndStartDebate({ ...config, projectId: "p", participants: [
+    { providerId: "a", model: "api-model" }, participants[1],
+  ] });
+  await reader.waitForCompletion(later.id);
+  expect(retrieved).toBe(2);
+  deleteDebate(later.id);
+  updateTurn(notes[0].id, { status: "streaming" });
+  updateTurn(notes[0].id, { status: "done", content: "Retry" });
+  expect(readProjectFile("p", notes[0].id, true)).toBeNull();
+  deleteDebate(id);
+  expect(listProjectFiles("p")).toHaveLength(0);
+});
+
+test("project files respect memory opt-out, masked seats and public content boundaries", async () => {
+  createProject({ id: "p", name: "Research" });
+  for (const useProjectMemory of [false, true]) {
+    const offered: boolean[] = [];
+    const m = manager(async input => {
+      if (input.seat) offered.push(input.systemPrompt.includes("HELPER:markdown"));
+      return answer("Public\n```stance\n{\"status\":\"agree\",\"summary\":\"internal-only\"}\n```");
+    });
+    const { id } = m.createAndStartDebate({ ...config, useProjectMemory, projectId: "p",
+      participants: participants.map(p => ({ ...p, model: "secret-model" })), studio: { maskIdentities: true } });
+    await m.waitForCompletion(id);
+    expect(offered.length).toBeGreaterThan(0);
+    expect(offered.every(v => v === useProjectMemory)).toBe(true);
+    const files = listProjectFiles("p");
+    expect(files.length > 0).toBe(useProjectMemory);
+    expect(JSON.stringify(files)).not.toContain("secret-model");
+    for (const file of files.filter(f => f.title.includes("R2"))) {
+      const md = readProjectFile("p", file.id, false)!;
+      expect(md).not.toContain("internal-only");
+      expect(md).not.toContain("secret-model");
+    }
+  }
 });

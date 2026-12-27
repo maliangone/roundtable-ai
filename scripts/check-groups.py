@@ -163,6 +163,14 @@ with sync_playwright() as playwright:
         records.append(dict(id=key, title=key, pinned=False, topic="Original", context="", turns=[],
                             status="consensus", participants=[], participantCount=0, currentRound=2,
                             maxRounds=2, synthesisContent="Answer", synthesisSources=[], updatedAt=1, createdAt=1))
+    records[1]["turns"] = [dict(id="s1", debateId="past", roundNumber=1, roundType="opening",
+        participantId="seat-a", displayName="Alpha", anonymousLabel="方案 A", content="## Plan A",
+        citations=[dict(url="https://example.org/source")], toolEvents=[], status="done", durationMs=1)]
+    project = dict(id="proj", name="Research", debateCount=1, decisions=[], evidence=[], notes=[])
+    fixtures["projects"]["projects"] = [project]
+    fixtures["projects/proj"] = dict(project=project)
+    fixtures["projects/proj/files"] = dict(files=[dict(id="s1", title="Research note", folder="Alpha", note=True)])
+    fixtures["projects/proj/files/s1"] = dict(markdown="# Evidence")
     page.reload()
     page.evaluate("releaseGroups()")
     nav = page.get_by_label("讨论菜单")
@@ -183,6 +191,15 @@ with sync_playwright() as playwright:
     assert len(records) == 2
     page.get_by_text("历史讨论", exact=True).click()
     expect(page.get_by_role("heading", name="历史讨论")).to_be_visible()
+    page.evaluate("Object.defineProperty(navigator, 'clipboard', {value: undefined})")
+    page.get_by_text("第 1 轮", exact=True).click()
+    turn = page.locator("#turn-s1")
+    turn.get_by_text("复制", exact=True).click()
+    expect(turn.get_by_text("已复制")).to_be_visible()
+    with page.expect_download() as saved:
+        turn.get_by_text("下载 .md").click()
+    md = saved.value.path().read_text()
+    assert "## Plan A" in md and "https://example.org/source" in md
     nav.click()
     manage("历史讨论")
     dialog.get_by_text("删除", exact=True).click()
@@ -199,5 +216,17 @@ with sync_playwright() as playwright:
     manage("recent")
     page.keyboard.press("Escape")
     expect(dialog).to_have_count(0)
+    page.set_viewport_size({"width": 390, "height": 844})
+    nav.click()
+    page.locator("#navigation select").first.select_option("proj")
+    page.get_by_title("项目知识库", exact=True).click()
+    page.get_by_text("Markdown 文件", exact=True).click()
+    page.locator("summary", has_text="Alpha").click()
+    page.get_by_text("Research note.md", exact=False).click()
+    expect(page.locator("pre", has_text="# Evidence")).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    with page.expect_download() as note:
+        page.get_by_text("下载 .md").click()
+    assert note.value.path().read_text() == "# Evidence"
     browser.close()
     print("Discussion group browser checks passed")

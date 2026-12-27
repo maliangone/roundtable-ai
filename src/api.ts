@@ -281,6 +281,9 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  projectFiles: (id: string) => req<{ files: import("../shared/markdown.ts").ProjectFile[] }>(`/api/projects/${encodeURIComponent(id)}/files`),
+  projectFile: (id: string, turn: string, note: boolean) =>
+    req<{ markdown: string }>(`/api/projects/${encodeURIComponent(id)}/files/${encodeURIComponent(turn)}?note=${Number(note)}`),
   getGroups: () => req<GroupBook>("/api/groups"),
   saveGroups: (book: GroupBook) => req<GroupBook>("/api/groups", { method: "PUT", body: JSON.stringify(book) }),
   getPresets: () => req<{ presets: Preset[] }>("/api/presets"),

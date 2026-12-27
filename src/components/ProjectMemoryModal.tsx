@@ -1,3 +1,4 @@
+import { ProjectFiles } from "./MarkdownActions.tsx";
 import { useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
@@ -63,7 +64,7 @@ export function ProjectMemoryModal({
   onDeleted,
 }: ProjectMemoryModalProps) {
   const { tr } = useI18n();
-  const [tab, setTab] = useState<"decisions" | "evidence" | "notes">("decisions");
+  const [tab, setTab] = useState<"decisions" | "evidence" | "notes" | "files">("decisions");
   const [detail, setDetail] = useState<ProjectDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState<string | null>(null);
@@ -221,8 +222,8 @@ export function ProjectMemoryModal({
                     ? `${detail.description} · `
                     : ""}
                   {tr(
-                    "共享事实唯一来源（零复制爆炸）· 每模型 ≤5 条覆写制关注卡",
-                    "Single source of truth · ≤5 overwrite-only watchlist items per model"
+                    "项目文件、证据与共识 · 每个模型最多 5 条关注点",
+                    "Files, evidence and decisions · Up to 5 watch items per model"
                   )}
                 </p>
               </>
@@ -260,7 +261,10 @@ export function ProjectMemoryModal({
           </div>
         </div>
 
-        <div className="flex gap-1 border-b border-stone-200 bg-stone-50 px-6 pt-2">
+        <div className="grid grid-cols-2 gap-1 border-b border-stone-200 bg-stone-50 px-2 pt-2 sm:flex sm:flex-wrap">
+          <button onClick={() => setTab("files")} className={`rounded-t-lg px-3 py-2 text-xs font-medium cursor-pointer ${tab === "files" ? "bg-white text-emerald-800" : "text-stone-500"}`}>
+            {tr("Markdown 文件", "Markdown files")}
+          </button>
           <button
             onClick={() => setTab("decisions")}
             className={`inline-flex items-center gap-1.5 rounded-t-lg px-4 py-2 text-xs font-medium cursor-pointer ${
@@ -308,7 +312,7 @@ export function ProjectMemoryModal({
               <Loader2 className="mr-2 h-4 w-4 animate-spin" />
               {tr("加载项目知识库…", "Loading knowledge base…")}
             </div>
-          ) : tab === "decisions" ? (
+          ) : tab === "files" && detail ? <ProjectFiles key={detail.id} project={detail}/> : tab === "decisions" ? (
             <div className="space-y-4">
               <div className="rounded-xl border border-stone-200 bg-stone-50 p-3.5 space-y-2">
                 <div className="text-xs font-semibold text-stone-700">
