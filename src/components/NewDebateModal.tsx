@@ -1,3 +1,4 @@
+import { DiscussionOptions, optionsFrom, type Options } from "./DiscussionSettings.tsx";
 import { DiscussionGroups, useDiscussionGroups } from "./DiscussionGroups.tsx";
 import { Brand, Avatar } from "./Identity.tsx";
 import { helpers } from "../../shared/helpers.ts";
@@ -6,11 +7,9 @@ import {
   ChevronDown,
   ChevronUp,
   FolderKanban,
-  Globe,
   Loader2,
   Plus,
   Settings2,
-  ShieldCheck,
   Sparkles,
   Users,
   X,
@@ -43,45 +42,30 @@ const SCENARIO_TEMPLATES: Array<{
   labelEn: string;
   contextHintZh: string;
   contextHintEn: string;
-  maxRounds: number;
-  anonymousMode: boolean;
-  searchMode: SearchMode;
 }> = [
   {
     labelZh: "技术选型",
     labelEn: "Tech Stack",
     contextHintZh: "请从性能、Windows 兼容性、生态成熟度、长期维护成本和迁移代价五个维度对比，并给出最终落地建议。",
     contextHintEn: "Compare along performance, Windows compatibility, ecosystem maturity, long-term maintenance cost, and migration effort, then recommend a concrete choice.",
-    maxRounds: 3,
-    anonymousMode: true,
-    searchMode: "auto",
   },
   {
     labelZh: "红队排雷",
     labelEn: "Red-Team",
     contextHintZh: "假设该方案即将上线：请重点寻找最可能导致失败的隐含假设、边界条件、安全隐患与单点故障，给出最小代价修复措施。",
     contextHintEn: "Assume this design ships tomorrow: focus on hidden assumptions, edge cases, security risks, and single points of failure most likely to break it, with minimal-cost fixes.",
-    maxRounds: 3,
-    anonymousMode: true,
-    searchMode: "auto",
   },
   {
     labelZh: "深度核查",
     labelEn: "Fact-Check",
-    contextHintZh: "请务必联网检索最新官方文档、版本动态、定价或基准测试数据，并对相互矛盾的说法交叉核验，附上真实来源链接。",
-    contextHintEn: "Search for the latest official docs, releases, pricing, or benchmarks, cross-verify conflicting claims, and cite real URLs.",
-    maxRounds: 3,
-    anonymousMode: true,
-    searchMode: "auto",
+    contextHintZh: "若允许联网，请检索最新官方文档、版本动态、定价或基准测试数据，并对相互矛盾的说法交叉核验，附上真实来源链接。",
+    contextHintEn: "If web search is enabled, search for the latest official docs, releases, pricing, or benchmarks, cross-verify conflicting claims, and cite real URLs.",
   },
   {
     labelZh: "产品策略",
     labelEn: "Strategy",
     contextHintZh: "请明确列出各方案的核心取舍（收益、成本、风险、可逆性），给出分阶段 MVP 路线图而不是泛泛而谈。",
     contextHintEn: "List concrete trade-offs (upside, cost, risk, reversibility) and propose a phased MVP roadmap instead of generic advice.",
-    maxRounds: 3,
-    anonymousMode: true,
-    searchMode: "auto",
   },
 ];
 
@@ -109,7 +93,7 @@ interface NewDebateProps {
     }>;
     synthesizer?: { providerId: string; model: string; reasoningEffort?: ReasoningEffort } | null;
   }) => Promise<void>;
-  onOpenSettings: (tab?: "subscriptions" | "api" | "search") => void;
+  onOpenSettings: (tab?: "discussion" | "subscriptions" | "api" | "search") => void;
 }
 
 interface SelectedSlot {
@@ -138,29 +122,22 @@ export function NewDebateComposer({
   const [projectId, setProjectId] = useState<string>(
     initialDraft ? (initialDraft.projectId ?? "") : (defaultProjectId ?? "")
   );
-  const [useProjectMemory, setUseProjectMemory] = useState(initialDraft?.useProjectMemory ?? true);
+  // Keep only explicit overrides in state. Settings arrive asynchronously and
+  // can change while the composer remains mounted behind the settings dialog.
+  const [overrides, setOverrides] = useState<Partial<Options>>({});
+  function edit(patch: Partial<Options>) {
+    setOverrides(prev => ({ ...prev, ...patch }));
+  }
+  const options = { ...optionsFrom(settings), ...overrides };
+  const { quick, scoring, useSeatEffort, maxRounds, anonymousMode, maskIdentities, searchMode, useProjectMemory } = options;
+  const host = options.host === "auto" ? quick : options.host === "on";
+  const autoLow = quick && !useSeatEffort;
   const [creatingProj, setCreatingProj] = useState(false);
   const [newProjName, setNewProjName] = useState("");
-  const [quick, setQuick] = useState(false);
-  const [useSeatEffort, setUseSeatEffort] = useState(false);
-  const autoLow = quick && !useSeatEffort;
-  const [scoring, setScoring] = useState(true);
-  const [hostChoice, setHost] = useState<boolean>();
-  const host = hostChoice ?? quick;
   const [workerOverride, setWorkerOverride] = useState("");
   const [audit, setAudit] = useState(false);
   const workerId = workerOverride || settings?.helpers?.selection || "off";
   const available = helpers(providers, "auto");
-  const [maxRounds, setMaxRounds] = useState(
-    Math.min(Math.max(initialDraft?.maxRounds ?? settings?.defaultMaxRounds ?? 3, 2), 6)
-  );
-  const [maskIdentities, setMaskIdentities] = useState(initialDraft?.maskIdentities ?? false);
-  const [anonymousMode, setAnonymousMode] = useState(
-    initialDraft?.anonymousMode ?? settings?.defaultAnonymousMode ?? true
-  );
-  const [searchMode, setSearchMode] = useState<SearchMode>(
-    initialDraft?.searchMode ?? settings?.defaultSearchMode ?? "auto"
-  );
   const [selected, setSelected] = useState<SelectedSlot[]>(
     initialDraft?.participants?.map((p, i) => ({
       key: `${p.providerId}-draft-${i}`,
@@ -178,7 +155,7 @@ export function NewDebateComposer({
   const [customSynthEffort, setCustomSynthEffort] = useState<ReasoningEffort | "">(
     initialDraft?.synthesizer?.reasoningEffort ?? ""
   );
-  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [showContext, setShowContext] = useState(false);
   const [showRoles, setShowRoles] = useState(
     Boolean(initialDraft?.participants?.some((p) => p.roleHint?.trim()))
   );
@@ -190,11 +167,13 @@ export function NewDebateComposer({
     setTopic(initialDraft.topic);
     setContext(initialDraft.context ?? "");
     setProjectId(initialDraft.projectId ?? "");
-    if (initialDraft.useProjectMemory !== undefined) setUseProjectMemory(initialDraft.useProjectMemory);
-    if (initialDraft.maxRounds) setMaxRounds(Math.min(Math.max(initialDraft.maxRounds, 2), 6));
-    setMaskIdentities(initialDraft.maskIdentities ?? false);
-    if (initialDraft.anonymousMode !== undefined) setAnonymousMode(initialDraft.anonymousMode);
-    if (initialDraft.searchMode) setSearchMode(initialDraft.searchMode);
+    edit({
+      useProjectMemory: initialDraft.useProjectMemory ?? true,
+      maxRounds: Math.min(Math.max(initialDraft.maxRounds ?? options.maxRounds, 2), 6),
+      maskIdentities: initialDraft.maskIdentities ?? false,
+      anonymousMode: initialDraft.anonymousMode ?? options.anonymousMode,
+      searchMode: initialDraft.searchMode ?? options.searchMode,
+    });
     setCustomSynthKey(
       initialDraft.synthesizer
         ? `${initialDraft.synthesizer.providerId}::${initialDraft.synthesizer.model}`
@@ -351,15 +330,10 @@ export function NewDebateComposer({
     setSelected(g.participants.map((slot, i) => ({ ...slot, key: g.id + "-" + i })));
     setCustomSynthKey(g.synthesizer ? g.synthesizer.providerId + "::" + g.synthesizer.model : "");
     setCustomSynthEffort(g.synthesizer?.reasoningEffort ?? "");
-    setQuick(g.quick);
-    setUseSeatEffort(!!g.useSeatEffort);
-    setHost(g.host);
-    setScoring(g.scoring);
+    edit({ quick: g.quick, useSeatEffort: !!g.useSeatEffort, host: g.host ? "on" : "off",
+      scoring: g.scoring, maxRounds: g.maxRounds, anonymousMode: g.anonymousMode,
+      maskIdentities: g.maskIdentities, searchMode: g.searchMode });
     setWorkerOverride(g.workerId);
-    setMaxRounds(g.maxRounds);
-    setAnonymousMode(g.anonymousMode);
-    setMaskIdentities(g.maskIdentities);
-    setSearchMode(g.searchMode);
     setShowRoles(g.participants.some(p => !!p.roleHint));
     setEditing(false);
     setError(null);
@@ -371,7 +345,7 @@ export function NewDebateComposer({
     : customSynthKey && !judge
     ? tr("主持模型不可用，请重新选择。", "Choose an available chair.")
     : workerId !== "auto" && workerId !== "off" && !available.some(p => p.id === workerId)
-    ? tr("请在更多设置中更换不可用的小兵。", "Change the unavailable helper in More settings.")
+    ? tr("请在调整阵容中更换不可用的小兵。", "Change the unavailable helper in Edit seats.")
     : "";
 
   async function handleSubmit() {
@@ -439,7 +413,7 @@ export function NewDebateComposer({
                 <input
                   type="checkbox"
                   checked={useProjectMemory}
-                  onChange={(e) => setUseProjectMemory(e.target.checked)}
+                  onChange={(e) => edit({ useProjectMemory: e.target.checked })}
                   className="h-3.5 w-3.5 accent-stone-900"
                 />
                 {tr("注入项目记忆", "Use memory")}
@@ -500,7 +474,7 @@ export function NewDebateComposer({
             <div className="flex items-center justify-between gap-2">
               <div className="flex rounded-lg bg-stone-100 p-1">
                 {[false, true].map(mode => <button type="button" key={String(mode)} aria-pressed={quick === mode}
-                  onClick={() => setQuick(mode)} className="cursor-pointer rounded-md px-4 py-1.5 text-xs font-medium text-stone-500 aria-pressed:bg-white aria-pressed:text-stone-950 aria-pressed:shadow-sm">
+                  onClick={() => edit({ quick: mode })} className="cursor-pointer rounded-md px-4 py-1.5 text-xs font-medium text-stone-500 aria-pressed:bg-white aria-pressed:text-stone-950 aria-pressed:shadow-sm">
                   {mode ? tr("快聊", "Chat") : tr("辩论", "Debate")}
                 </button>)}
               </div>
@@ -524,10 +498,6 @@ export function NewDebateComposer({
             {invalid && <p className="text-xs text-amber-800">{invalid}</p>}
           </div>
           {(editing || !enabledProviders.length) && <div className="space-y-3">
-          {quick && <label className="flex items-center gap-2 text-xs text-stone-700">
-            <input type="checkbox" checked={useSeatEffort} onChange={e => setUseSeatEffort(e.target.checked)}/>
-            {tr("快聊沿用各席位的推理强度", "Use each seat’s reasoning effort in chat")}
-          </label>}
           {/* Participants */}
           <div className="border-t border-stone-100 pt-4">
             <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
@@ -789,29 +759,37 @@ export function NewDebateComposer({
                   </div>
                 );
               })()}
-                <label className="block text-xs text-stone-600"><input type="checkbox" checked={host} onChange={e => setHost(e.target.checked)} /> {quick ? tr("总结模型兼任主持，第 5 次发言后梳理共同点和分歧", "Use judge as chair after five replies") : tr("总结模型兼任主持，每轮额外调用一次，更新观点图并追问", "Use judge as host. One extra call per round for the map and follow-up.")}</label>
+
+            <details className="space-y-3 rounded-xl bg-stone-50 p-3 text-xs text-stone-700">
+              <summary className="cursor-pointer font-medium">{tr("仅调整本场设置", "Override defaults for this discussion")}</summary>
+              <DiscussionOptions value={options} edit={edit}/>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label>{tr("本场共享小兵", "Helper for this debate")}
+                    <select className="mx-2 rounded-lg border border-stone-200 bg-white p-1.5"
+                      value={workerId} onChange={e => setWorkerOverride(e.target.value)}>
+                      <option value="off">{tr("关闭", "Off")}</option>
+                      <option value="auto">{tr("自动选择", "Automatic")}</option>
+                      {available.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                      {workerId !== "auto" && workerId !== "off" && !available.some(p => p.id === workerId) &&
+                        <option value={workerId}>{tr("不可用", "Unavailable")}</option>}
+                    </select>
+                  </label>
+                  {workerId === "auto" && <span>{tr("失败会转交其他已启用的 CLI，可能额外计费。", "Fallback shares tasks with other enabled CLIs and may incur charges.")}</span>}
+                </div>
+                <label><input type="checkbox" checked={audit} onChange={e => setAudit(e.target.checked)} /> {tr("上下文审计 · 本地明文保存提示词和工具回复，删除讨论时清除", "Audit context · save prompts and helper replies locally in plaintext until debate deletion")}</label>
+            </details>
           </div>}
-          <div>
-              <button
-                type="button"
-                onClick={() => setShowAdvanced((v) => !v)}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
-                  showAdvanced
-                    ? "border-stone-300 bg-stone-100 text-stone-900"
-                    : "border-stone-200 bg-white text-stone-600 hover:bg-stone-50"
-                }`}
-              >
-                <Settings2 className="h-3.5 w-3.5" />
-                {tr("更多设置", "More settings")}
-                {showAdvanced ? (
-                  <ChevronUp className="h-3.5 w-3.5" />
-                ) : (
-                  <ChevronDown className="h-3.5 w-3.5" />
-                )}
-              </button>
+          <div className="flex items-center justify-between gap-2 text-xs text-stone-600">
+            <button type="button" className="inline-flex cursor-pointer items-center gap-1 py-1" aria-expanded={showContext}
+              onClick={() => setShowContext(v => !v)}>
+              {showContext ? <ChevronUp className="size-4"/> : <Plus className="size-4"/>}
+              {tr("补充背景", "Add context")}
+            </button>
+            <button type="button" className="inline-flex cursor-pointer items-center gap-1 py-1" onClick={() => onOpenSettings("discussion")}>
+              <Settings2 className="size-4"/>{tr("讨论默认值", "Defaults")}
+            </button>
           </div>
-          {/* Collapsible Advanced Drawer */}
-          {showAdvanced && (
+          {showContext && (
             <div className="space-y-4 rounded-xl border border-stone-200 bg-stone-50/60 p-4 animate-fade-in">
               <div>
               <div className="mb-3 flex flex-wrap items-center gap-1.5">
@@ -823,9 +801,6 @@ export function NewDebateComposer({
                       type="button"
                       onClick={() => {
                         setContext((prev) => (prev.trim() ? `${prev.trim()}\n${hint}` : hint));
-                        setMaxRounds(tpl.maxRounds);
-                        setAnonymousMode(tpl.anonymousMode);
-                        setSearchMode(tpl.searchMode);
                       }}
                       className="rounded-md border border-stone-200 bg-stone-50 px-2 py-0.5 text-[11px] text-stone-600 transition hover:border-stone-300 hover:bg-stone-100 cursor-pointer"
                     >
@@ -848,96 +823,8 @@ export function NewDebateComposer({
                   className="w-full resize-y rounded-lg border border-stone-200 bg-white px-3 py-2 text-xs text-stone-900 placeholder:text-stone-400 focus:border-stone-400 focus:outline-none"
                 />
               </div>
-
-              <div className="grid gap-2 rounded-xl border border-stone-200 p-3 text-xs text-stone-700">
-                {scoring && (!quick || host) && <p className="text-stone-500">{quick
-                  ? tr("每席每段最多 " + Math.ceil(6 / Math.max(2, selected.length)) + " 次，每次 200 字。手动总结时主持按需补评，每次最多 12 条。", "Up to " + Math.ceil(6 / Math.max(2, selected.length)) + " replies per seat, 200 characters each. Summarizing grades pending speeches in batches of 12.")
-                  : tr("每席每轮一次，计分时每次最多 800 字。按平均积分评选最佳辩手。", "One turn per seat per round. Scored speeches are capped at 800 characters. Highest average earns best debater.")}</p>}
-                <label><input type="checkbox" checked={scoring && (!quick || host)} disabled={quick && !host}
-                  onChange={e => setScoring(e.target.checked)} /> {quick
-                    ? tr("快聊仅由主持评分，需开启主持", "Chat ratings require the chair")
-                    : tr("发言评分 · 下一轮席位互评，开启主持后加入主持分", "Speech credits · next-round peer ratings plus optional chair ratings")}</label>
-                <div className="flex flex-wrap items-center gap-2">
-                  <label>{tr("本场共享小兵", "Helper for this debate")}
-                    <select className="mx-2 rounded-lg border border-stone-200 bg-white p-1.5"
-                      value={workerId} onChange={e => setWorkerOverride(e.target.value)}>
-                      <option value="off">{tr("关闭", "Off")}</option>
-                      <option value="auto">{tr("自动选择", "Automatic")}</option>
-                      {available.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-                      {workerId !== "auto" && workerId !== "off" && !available.some(p => p.id === workerId) &&
-                        <option value={workerId}>{tr("不可用", "Unavailable")}</option>}
-                    </select>
-                  </label>
-                  <button type="button" className="text-blue-700" onClick={() => onOpenSettings("subscriptions")}>
-                    {tr("设置小兵模型与思考深度", "Configure model and effort")}
-                  </button>
-                  {workerId === "auto" && <span>{tr("失败会转交其他已启用的 CLI，可能额外计费。", "Fallback shares tasks with other enabled CLIs and may incur charges.")}</span>}
-                </div>
-                <label><input type="checkbox" checked={audit} onChange={e => setAudit(e.target.checked)} /> {tr("上下文审计 · 本地明文保存提示词和工具回复，删除讨论时清除", "Audit context · save prompts and helper replies locally in plaintext until debate deletion")}</label>
-              </div>
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                {quick ? <p className="text-xs leading-5 text-stone-600">{tr(
-                  "每段最多 6 次发言、2 次小兵执行，插话不加轮，暂停后可继续或总结。",
-                  "Up to 6 turns and 2 helper attempts per batch. Interjections do not extend it. Continue or summarize when paused."
-                )}</p> : <div>
-                  <label className="mb-1 block text-xs font-medium text-stone-600">
-                    {tr("最大轮数", "Max Rounds")}
-                  </label>
-                  <select
-                    value={maxRounds}
-                    onChange={(e) => setMaxRounds(Number(e.target.value))}
-                    className="w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs text-stone-800 focus:border-stone-400 focus:outline-none"
-                  >
-                    <option value={2}>{tr("2 轮", "2 rounds")}</option>
-                    <option value={3}>{tr("3 轮（推荐）", "3 rounds")}</option>
-                    <option value={4}>{tr("4 轮", "4 rounds")}</option>
-                    <option value={5}>{tr("5 轮", "5 rounds")}</option>
-                    <option value={6}>{tr("6 轮", "6 rounds")}</option>
-                  </select>
-                </div>}
-
-                <div>
-                  <label className="mb-1 flex items-center gap-1 text-xs font-medium text-stone-600">
-                    <Globe className="h-3 w-3" />
-                    {tr("联网搜索", "Web Search")}
-                  </label>
-                  <select
-                    value={searchMode}
-                    onChange={(e) => setSearchMode(e.target.value as SearchMode)}
-                    className="w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs text-stone-800 focus:border-stone-400 focus:outline-none"
-                  >
-                    <option value="auto">{tr("原生优先 + 本地回退", "Native + local fallback")}</option>
-                    <option value="native">{tr("仅原生搜索", "Native only")}</option>
-                    <option value="local">{tr("仅本地工具", "Local only")}</option>
-                    <option value="off">{tr("关闭联网", "Off")}</option>
-                  </select>
-                </div>
-
-                <div className="flex flex-col justify-end gap-1.5">
-                  <label className="flex items-center gap-2 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs text-stone-700 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={maskIdentities || anonymousMode} disabled={maskIdentities}
-                      onChange={(e) => setAnonymousMode(e.target.checked)}
-                      className="h-3.5 w-3.5 accent-stone-900"
-                    />
-                    <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-                    {tr("匿名互评", "Anonymous reviews")}
-                  </label>
-                  <label className="mt-1 flex items-center gap-2 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs">
-                    <input type="checkbox" checked={maskIdentities} onChange={e => setMaskIdentities(e.target.checked)} />
-                    <Brand source={{}} hidden size={20}/>{tr("匿名展示", "Hide identities")}
-                  </label>
-                  {maskIdentities && <small className="text-stone-500">{tr(
-                    "讨论页和导出隐藏模型标识。正文、配置和本地记录仍可能透露身份。",
-                    "Hides model labels in the discussion and export. Text, settings and local records may reveal identities."
-                  )}</small>}
-                </div>
-              </div>
             </div>
           )}
-
           </div>
 
           {error && (

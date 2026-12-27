@@ -18,13 +18,15 @@ group = dict(id="team", name="Team", quick=True, scoring=False, host=True,
              maskIdentities=False, participants=[dict(model=n, providerId=n) for n in ("Beta", "Alpha")])
 book = dict(groups=[group], defaults=[dict(projectId="", groupId="team")], revision=1)
 fixtures = dict(groups=book, providers=dict(providers=providers), projects=dict(projects=[]),
-                settings=dict(settings={}), presets=dict(presets=[]), debates=dict(debates=[]),
+                settings=dict(settings={"search": {"backend": "ddg"}}), presets=dict(presets=[]), debates=dict(debates=[]),
                 discovery=dict(subscriptions=[], magpie=dict(detected=False)))
 submitted = []
 
 
 def respond(route):
     path = urlparse(route.request.url).path
+    if path == "/api/settings" and route.request.method == "PUT":
+        fixtures["settings"]["settings"].update(route.request.post_data_json)
     if path == "/api/debates" and route.request.method == "POST":
         submitted.append(route.request.post_data_json)
         return route.fulfill(status=400, json={"error": "Stop before model invocation"})
@@ -79,5 +81,33 @@ with sync_playwright() as playwright:
     chip.click()
     expect(topic).to_have_value("")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    # Global defaults must not replace a selected group. A fresh standalone
+    # discussion uses them immediately and a local override never writes back.
+    page.get_by_text("讨论默认值", exact=True).click()
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_label("辩论最多轮数").select_option("5")
+    dialog.get_by_label("联网搜索").select_option("off")
+    dialog.get_by_label("发言评分", exact=True).uncheck()
+    dialog.get_by_label("总结模型兼任主持").select_option("on")
+    dialog.get_by_text("保存讨论默认值").click()
+    expect(dialog.get_by_text("默认设置已保存")).to_be_visible()
+    assert dialog.evaluate("el => el.scrollWidth <= el.clientWidth")
+    dialog.get_by_label("关闭设置").click()
+    expect(page.get_by_text("开始快聊", exact=True)).to_be_visible()
+    page.reload()
+    page.evaluate("releaseGroups()")
+    expect(page.get_by_text("开始辩论", exact=True)).to_be_enabled()
+    topic.fill("Testing saved defaults")
+    with page.expect_response("**/api/debates"):
+        page.get_by_text("开始辩论", exact=True).click()
+    assert submitted[-1]["maxRounds"] == 5 and submitted[-1]["searchMode"] == "off"
+    assert submitted[-1]["studio"]["host"] and not submitted[-1]["studio"]["scoring"]
+    page.get_by_text("调整阵容", exact=True).click()
+    page.get_by_text("仅调整本场设置", exact=True).click()
+    page.get_by_label("辩论最多轮数").select_option("2")
+    with page.expect_response("**/api/debates"):
+        page.get_by_text("开始辩论", exact=True).click()
+    assert submitted[-1]["maxRounds"] == 2
+    assert fixtures["settings"]["settings"]["defaultMaxRounds"] == 5
     browser.close()
     print("Discussion group browser checks passed")

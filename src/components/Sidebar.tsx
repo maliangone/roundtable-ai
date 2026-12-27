@@ -32,7 +32,7 @@ interface SidebarProps {
   onSelect: (id: string) => void;
   onNew: () => void;
   onDelete: (id: string) => void;
-  onOpenSettings: (tab?: "subscriptions" | "api" | "search") => void;
+  onOpenSettings: (tab?: "discussion" | "subscriptions" | "api" | "search") => void;
   onShutdown: () => Promise<void>;
 }
 
@@ -354,7 +354,7 @@ export function Sidebar({
 
         <div className="flex items-center gap-1.5">
           <button
-            onClick={() => onOpenSettings("subscriptions")}
+            onClick={() => onOpenSettings("discussion")}
             className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-medium text-stone-700 transition hover:bg-stone-100 cursor-pointer"
           >
             <Settings className="h-3.5 w-3.5" />

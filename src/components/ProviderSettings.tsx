@@ -1,16 +1,14 @@
+import { DiscussionSettings } from "./DiscussionSettings.tsx";
 import { Brand } from "./Identity.tsx";
 import { HelperPanel } from "./HelperSettings.tsx";
 import { useState } from "react";
 import {
   CheckCircle2,
-  Globe,
-  KeyRound,
   Loader2,
   Pencil,
   Plus,
   RefreshCw,
   Search,
-  Terminal,
   Trash2,
   X,
   XCircle,
@@ -31,7 +29,7 @@ import { formatReasoningLabel, getReasoningOptionsFor } from "../reasoning.ts";
 import { ModelCombobox } from "./ModelCombobox.tsx";
 
 interface ProviderSettingsProps {
-  initialTab: "subscriptions" | "api" | "search";
+  initialTab: "discussion" | "subscriptions" | "api" | "search";
   providers: Provider[];
   presets: Preset[];
   discovery: DiscoveryResult | null;
@@ -50,7 +48,7 @@ export function ProviderSettings({
   onRefresh,
 }: ProviderSettingsProps) {
   const { locale, tr } = useI18n();
-  const [tab, setTab] = useState<"subscriptions" | "api" | "search">(initialTab);
+  const [tab, setTab] = useState<"discussion" | "subscriptions" | "api" | "search">(initialTab);
   const [scanning, setScanning] = useState(false);
   const [testingId, setTestingId] = useState<string | null>(null);
   const [fetchingId, setFetchingId] = useState<string | null>(null);
@@ -298,16 +296,19 @@ export function ProviderSettings({
         <div className="flex items-center justify-between border-b border-stone-200 px-6 py-4">
           <div>
             <h2 className="text-base font-semibold text-stone-900">
-              {tr("模型与联网搜索配置", "Models & Web Search Settings")}
+              {tr("设置", "Settings")}
             </h2>
+            {tab !== "discussion" && (
             <p className="text-xs text-stone-500">
               {tr(
                 "密钥与登录态仅保存在本地（~/.claude / ~/.codex / ~/.gemini / data/ai-forum.db），不会外传给前端。",
                 "Credentials stay local (~/.claude, ~/.codex, ~/.gemini, data/ai-forum.db) and are never sent to the browser."
               )}
             </p>
+            )}
           </div>
           <button
+            aria-label={tr("关闭设置", "Close settings")}
             onClick={onClose}
             className="rounded-lg p-1.5 text-stone-400 hover:bg-stone-100 hover:text-stone-700 cursor-pointer"
           >
@@ -315,40 +316,15 @@ export function ProviderSettings({
           </button>
         </div>
 
-        <div className="flex gap-1 border-b border-stone-200 bg-stone-50 px-6 pt-2">
-          <button
-            onClick={() => setTab("subscriptions")}
-            className={`inline-flex items-center gap-1.5 rounded-t-lg px-4 py-2 text-xs font-medium cursor-pointer ${
-              tab === "subscriptions"
-                ? "border border-b-white border-stone-200 bg-white text-stone-900 -mb-px"
-                : "text-stone-500 hover:text-stone-800"
-            }`}
-          >
-            <Terminal className="h-3.5 w-3.5" />
-            {tr("本机订阅", "Local CLIs")} ({discovery?.subscriptions.filter((s) => s.available).length ?? 0})
-          </button>
-          <button
-            onClick={() => setTab("api")}
-            className={`inline-flex items-center gap-1.5 rounded-t-lg px-4 py-2 text-xs font-medium cursor-pointer ${
-              tab === "api"
-                ? "border border-b-white border-stone-200 bg-white text-stone-900 -mb-px"
-                : "text-stone-500 hover:text-stone-800"
-            }`}
-          >
-            <KeyRound className="h-3.5 w-3.5" />
-            {tr("API 服务商", "API Providers")} ({apiProviders.length})
-          </button>
-          <button
-            onClick={() => setTab("search")}
-            className={`inline-flex items-center gap-1.5 rounded-t-lg px-4 py-2 text-xs font-medium cursor-pointer ${
-              tab === "search"
-                ? "border border-b-white border-stone-200 bg-white text-stone-900 -mb-px"
-                : "text-stone-500 hover:text-stone-800"
-            }`}
-          >
-            <Globe className="h-3.5 w-3.5" />
-            {tr("联网搜索回退", "Search Fallback")}
-          </button>
+        <div className="grid shrink-0 grid-cols-4 gap-1 border-b border-stone-200 bg-stone-50 px-3 pt-2">
+          {(["discussion", "subscriptions", "api", "search"] as const).map(key => (
+            <button key={key} type="button" aria-pressed={tab === key}
+              onClick={() => { setTab(key); setMsg(null); }}
+              className="cursor-pointer rounded-t-lg py-2 text-xs font-medium text-stone-500 aria-pressed:bg-white aria-pressed:text-emerald-800 aria-pressed:shadow-sm">
+              {({ discussion: tr("讨论", "Discussion"), subscriptions: tr("本机订阅", "CLIs"),
+                api: "API", search: tr("联网搜索", "Search") })[key]}
+            </button>
+          ))}
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto p-6 pb-[max(2rem,env(safe-area-inset-bottom))]">
@@ -358,8 +334,14 @@ export function ProviderSettings({
             </div>
           )}
 
-          {tab === "subscriptions" && <HelperPanel providers={providers} value={settings?.helpers} refresh={onRefresh} />}
-          {tab !== "search" && providers.some((p) => p.enabled) && (
+          {tab === "discussion" && settings && <>
+            <DiscussionSettings settings={settings} refresh={onRefresh}/>
+            <details className="border-t border-stone-200 pt-4">
+              <summary className="mb-3 cursor-pointer text-sm font-medium">{tr("共享小兵与推理强度", "Shared helpers and effort")}</summary>
+              <HelperPanel providers={providers} value={settings.helpers} refresh={onRefresh}/>
+            </details>
+          </>}
+          {tab !== "discussion" && tab !== "search" && providers.some((p) => p.enabled) && (
             <div className="mb-5 rounded-xl border border-emerald-200/80 bg-emerald-50/40 px-4 py-3">
               <div className="mb-2 flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-emerald-900">

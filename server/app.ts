@@ -89,6 +89,14 @@ const updateProviderSchema = createProviderSchema.partial().extend({
 });
 
 const updateSettingsSchema = z.object({
+  discussion: z.object({
+    quick: z.boolean(),
+    useSeatEffort: z.boolean(),
+    host: z.enum(["auto", "on", "off"]),
+    scoring: z.boolean(),
+    maskIdentities: z.boolean(),
+    useProjectMemory: z.boolean(),
+  }).optional(),
   helpers: z.object({
     selection: z.string().trim().min(1).max(80),
     profiles: z.array(z.object({
@@ -530,6 +538,7 @@ export function createApp(opts?: {
         searxngUrl: d.search?.searxngUrl ?? current.search.searxngUrl,
       },
       helpers: d.helpers ?? current.helpers,
+      discussion: d.discussion ?? current.discussion,
       defaultMaxRounds: d.defaultMaxRounds ?? current.defaultMaxRounds,
       defaultAnonymousMode: d.defaultAnonymousMode ?? current.defaultAnonymousMode,
       defaultSearchMode: (d.defaultSearchMode as SearchMode | undefined) ?? current.defaultSearchMode,
