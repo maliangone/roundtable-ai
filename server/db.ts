@@ -388,6 +388,7 @@ export function getSettings(): AppSettings {
       ...(parsed.search ?? {}),
     },
     helpers: parsed.helpers,
+    discussion: parsed.discussion,
     defaultMaxRounds: parsed.defaultMaxRounds ?? DEFAULT_SETTINGS.defaultMaxRounds,
     defaultAnonymousMode: parsed.defaultAnonymousMode ?? DEFAULT_SETTINGS.defaultAnonymousMode,
     defaultSearchMode: parsed.defaultSearchMode ?? DEFAULT_SETTINGS.defaultSearchMode,

@@ -1,4 +1,4 @@
-import { CHAT, DEBATE_CHARS, seatLimit } from "../../shared/chat.ts";
+import { CHAT, seatLimit } from "../../shared/chat.ts";
 import { chatEffort, nextSpeaker, routing } from "./chat.ts";
 import { cliSessions } from "../providers/adapters/cli-sessions.ts";
 import { Registry } from "./registry.ts";
@@ -1210,9 +1210,10 @@ export class DebateManager {
     const chat = debate.studio?.quick
       ? buildChatPrompts(debate, participant, historyTurns, roundNumber, projectMemoryBlock)
       : undefined;
-    const prompts = chat ?? (roundType === "opening"
-        ? buildOpeningPrompts(debate, participant, projectMemoryBlock, effectiveSearchMode, seatFirst)
-        : buildDebatePrompts(debate, participant, historyTurns, roundNumber, projectMemoryBlock, effectiveSearchMode, seatFirst));
+    const critique = !chat && roundType !== "opening"
+      ? buildDebatePrompts(debate, participant, historyTurns, roundNumber, projectMemoryBlock, effectiveSearchMode, seatFirst)
+      : undefined;
+    const prompts = chat ?? critique ?? buildOpeningPrompts(debate, participant, projectMemoryBlock, effectiveSearchMode, seatFirst);
     const original = prompts.userPrompt;
 
     const toolEvents: ToolEvent[] = [];
@@ -1224,12 +1225,24 @@ export class DebateManager {
       if (ev.type === "delta") {
         rawContent += ev.text;
         if (debate.studio?.quick) return;
-        if (debate.studio?.scoring) {
-          if (Array.from(liveBuffer.content).length >= DEBATE_CHARS) return;
-          const clipped = Array.from(rawContent.split("```stance")[0]).slice(0, DEBATE_CHARS).join("");
-          const delta = clipped.slice(liveBuffer.content.length);
-          liveBuffer.content = clipped;
+        if (roundType === "debate") {
+          // Search only new text plus a possible split fence. Hold partial markers
+          // until the next chunk so internal stance JSON never flashes onscreen.
           liveBuffer.rawContent = rawContent;
+          const marker = "```stance";
+          const start = liveBuffer.content.length;
+          const pending = rawContent.slice(start);
+          const offset = pending.search(/```stance/i);
+          if (offset === 0) return;
+          const index = offset < 0 ? -1 : start + offset;
+          let end = index < 0 ? rawContent.length : index;
+          if (index < 0) {
+            for (let n = Math.min(marker.length - 1, end - start); n > 0; n--) {
+              if (pending.slice(-n).toLowerCase() === marker.slice(0, n)) { end -= n; break; }
+            }
+          }
+          const delta = rawContent.slice(start, end);
+          liveBuffer.content += delta;
           if (delta) this.emit(debate.id, "turn_delta", { turnId: turn.id, roundNumber, delta });
           return;
         }
@@ -1296,10 +1309,9 @@ export class DebateManager {
         const cap = quick ? seatLimit(debate.participants.length) : debate.maxRounds;
         const remaining = quick ? cap - mine : cap - roundNumber + 1;
         const en = debate.language === "en";
-        const chars = quick ? CHAT.chars : DEBATE_CHARS;
-        prompts.systemPrompt += "\n" + (en
-          ? `Speech body at most ${chars} characters. Plan your limited turns. Make one precise contribution, avoid repetition. Keep required metadata separate.`
-          : `正文不超过${chars}字。提前分配发言机会，一次说清一个关键观点，避免重复。结构化信息另附。`);
+        if (quick) prompts.systemPrompt += "\n" + (en
+          ? `Speech body at most ${CHAT.chars} characters. Plan your limited turns. Make one precise contribution, avoid repetition. Keep required metadata separate.`
+          : `正文不超过${CHAT.chars}字。提前分配发言机会，一次说清一个关键观点，避免重复。结构化信息另附。`);
         if (scored) prompts.systemPrompt += "\n" + (en
           ? "Best debater is awarded by mean credit. Evidence, logic, relevance, actionability and subjective insight each count 20%. No bonus for length or agreement. Never solicit points."
           : "最佳辩手按有效发言平均积分评选。证据、逻辑、切题、可执行、主观启发性各占20%。不按篇幅或附和加分，禁止拉票。") +
@@ -1314,10 +1326,11 @@ export class DebateManager {
           participantId: participant.id,
           turnId: turn.id,
           previous: historyTurns.findLast(t => t.participantId === participant.id &&
+            (quick || t.roundNumber === roundNumber - 1) &&
             (t.roundType === "opening" || t.roundType === "debate") && t.status === "done")?.id,
           prefix: chat?.prefix ?? JSON.stringify([debate.topic, debate.context, participant.roleHint, projectMemoryBlock]),
           original,
-          continuation: chat?.continuation,
+          continuation: chat?.continuation ?? critique?.continuation,
         },
         provider,
         model: participant.model,
@@ -1349,7 +1362,6 @@ export class DebateManager {
         if (!parsed.cleanContent && routing.test(finalRaw.trim())) parsed.cleanContent = debate.language === "en" ? "Pass" : "暂不补充";
         if (!parsed.cleanContent) throw new Error("Empty chat reply");
       }
-      if (scored && !quick) parsed.cleanContent = Array.from(parsed.cleanContent).slice(0, DEBATE_CHARS).join("");
       const durationMs = Date.now() - startMs;
 
       const now = Date.now();

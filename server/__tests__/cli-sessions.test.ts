@@ -96,9 +96,10 @@ test("EOF before output retries the full snapshot once, cancellation tears down 
     next.userPrompt = next.seat!.original;
     next.seat!.continuation = "die";
     expect((await pool.run(next, run)).text).toBe("1:snapshot");
+    expect((await pool.run(input(2), run)).text).toBe("2:new + budget");
     expect(children).toHaveLength(2);
     const controller = new AbortController();
-    const pending = pool.run({ ...input(2), signal: controller.signal, userPrompt: "hang" }, run);
+    const pending = pool.run({ ...input(3), signal: controller.signal, userPrompt: "hang" }, run);
     await Bun.sleep(10);
     controller.abort(new Error("stop"));
     await expect(pending).rejects.toThrow("stop");
@@ -231,8 +232,13 @@ test("Claude missing transcript rebuilds once, quota errors never replay", async
       } else {
         const rebuilt = JSON.parse((await pending).text);
         expect(rebuilt.prompt).toEndWith("snapshot");
-        expect(rebuilt.args).toContain("--no-session-persistence");
+        expect(rebuilt.args).toContain("--session-id");
+        expect(rebuilt.args).not.toContain("--resume");
         expect(calls).toBe(3);
+        const next = JSON.parse((await pool.run(claudeInput(2), run)).text);
+        expect(next.args).toContain("--resume");
+        expect(next.session_id).toBe(rebuilt.session_id);
+        expect(next.prompt).toEndWith("new + budget");
       }
     } finally { pool.clear(); }
   }
@@ -262,7 +268,10 @@ test("Codex resume preserves early provider errors and only retries a missing th
       });
       const pending = pool.run(input(1), async (request, session) => {
         calls++;
-        if (!session) return { text: request.userPrompt, toolEvents: [], citations: [] };
+        if (session && !session.threadId) {
+          session.threadId = "rebuilt";
+          return { text: request.userPrompt, toolEvents: [], citations: [] };
+        }
         return runCodexExec([process.execPath, "-e", `
           await Bun.stdin.text();
           console.log(JSON.stringify({type:"error",message:${JSON.stringify(message)}}));
@@ -272,6 +281,11 @@ test("Codex resume preserves early provider errors and only retries a missing th
       if (message === "thread not found") {
         expect((await pending).text).toBe("snapshot + budget");
         expect(calls).toBe(2);
+        await pool.run(input(2), async (request, session) => {
+          expect(session?.threadId).toBe("rebuilt");
+          expect(request.userPrompt).toBe("new + budget");
+          return { text: "ok", toolEvents: [], citations: [] };
+        });
       } else {
         await expect(pending).rejects.toThrow(message);
         expect(calls).toBe(1);

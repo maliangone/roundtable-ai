@@ -119,7 +119,7 @@ export function buildDebatePrompts(
   );
 
   const earlier = publicNotes(debate, prevRoundTurns.filter(t => t.roundNumber < latestRoundNum));
-  const peerSections = compact(latestPeerTurns, isEn, 16000).map((t) => {
+  const formatPeer = (t: TurnRecord) => {
     const p = t.participantId ? participantMap.get(t.participantId) : undefined;
     const lbl = labelForTurn(debate, p, t);
     const stanceNote =
@@ -134,7 +134,19 @@ export function buildDebatePrompts(
         : "";
     const key = debate.studio?.scoring && p ? `[${p.anonymousLabel.slice(-1)}] ` : "";
     return `### ${key}${lbl}${stanceNote}\n${t.content.trim()}`;
-  });
+  };
+  const peerSections = compact(latestPeerTurns, isEn, 16000).map(formatPeer);
+  // A resumed CLI already has this seat's prior turns. The other seats
+  // responded in parallel, so send every peer, even those stored before us.
+  const continuation = seatFirst && latestRoundNum === roundNumber - 1 ? [
+    isEn ? `You are [${participant.anonymousLabel.slice(-1)}]. Round ${roundNumber} of ${debate.maxRounds}. Cross-examine peers and end with a stance block.`
+         : `你的席位是 [${participant.anonymousLabel.slice(-1)}]。第 ${roundNumber} 轮，共最多 ${debate.maxRounds} 轮。请交叉质询并在末尾附上立场块。`,
+    ...humanTurns.filter(t => t.roundNumber === roundNumber)
+      .map(t => (isEn ? "Human moderator: " : "人类主持人要求：") + t.content),
+    isEn ? `## Previous Round Peer Arguments (Round ${latestRoundNum})` : `## 上一轮其他席位观点（第 ${latestRoundNum} 轮）`,
+    compact(latestPeerTurns.filter(t => t.participantId !== participant.id), isEn, 16000)
+      .map(formatPeer).join("\n\n---\n\n"),
+  ].join("\n\n") : undefined;
 
   if (isEn) {
     const humanSection =
@@ -190,7 +202,7 @@ export function buildDebatePrompts(
       .filter(Boolean)
       .join("\n\n");
 
-    return { systemPrompt, userPrompt };
+    return { systemPrompt, userPrompt, continuation };
   }
 
   const humanSection =
@@ -246,7 +258,7 @@ export function buildDebatePrompts(
     .filter(Boolean)
     .join("\n\n");
 
-  return { systemPrompt, userPrompt };
+  return { systemPrompt, userPrompt, continuation };
 }
 
 export function buildSynthesisPrompts(

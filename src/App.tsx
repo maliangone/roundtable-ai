@@ -58,7 +58,7 @@ export default function App() {
   const [streamKey, setStreamKey] = useState(0);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<"subscriptions" | "api" | "search">("subscriptions");
+  const [settingsTab, setSettingsTab] = useState<"discussion" | "subscriptions" | "api" | "search">("subscriptions");
   const [kbProjectId, setKbProjectId] = useState<string | null>(null);
   const [composerDraft, setComposerDraft] = useState<DebateDraft | null>(null);
   const [shutdownDone, setShutdownDone] = useState(false);
@@ -726,7 +726,7 @@ export default function App() {
     }
   }
 
-  function openSettings(tab: "subscriptions" | "api" | "search" = "subscriptions") {
+  function openSettings(tab: "discussion" | "subscriptions" | "api" | "search" = "subscriptions") {
     setSettingsTab(tab);
     setSettingsOpen(true);
   }
@@ -766,7 +766,7 @@ export default function App() {
         </button>
         <strong className="text-sm">Roundtable AI</strong>
         <button type="button" className="ml-auto min-h-11 px-2 text-sm"
-          onClick={() => { setMenu(false); openSettings("subscriptions"); }}>{tr("设置", "Settings")}</button>
+          onClick={() => { setMenu(false); openSettings("discussion"); }}>{tr("设置", "Settings")}</button>
       </div>
       <div id="navigation" className={`${menu ? "block" : "hidden"} min-h-0 overflow-y-auto md:block md:shrink-0`}>
       <Sidebar

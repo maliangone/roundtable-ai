@@ -11,6 +11,20 @@ describe("Hono HTTP API", () => {
     app = createApp({ skipStartupDiscovery: true, serveStatic: false });
   });
 
+  test("discussion defaults survive unrelated settings writes and exclude audit consent", async () => {
+    const discussion = { quick: true, useSeatEffort: true, host: "off", scoring: false,
+      maskIdentities: true, useProjectMemory: false };
+    const put = (data: unknown) => app.request("/api/settings", { method: "PUT", body: JSON.stringify(data) });
+    expect((await put({ discussion: { ...discussion, audit: true }, defaultMaxRounds: 5 })).status).toBe(200);
+    expect((await put({ discussion: { ...discussion, host: "invalid" } })).status).toBe(400);
+    await put({ defaultSearchMode: "off" });
+    const fresh = createApp({ skipStartupDiscovery: true, serveStatic: false });
+    const { settings } = await (await fresh.request("/api/settings")).json() as { settings: Record<string, unknown> };
+    expect(settings.discussion).toEqual(discussion);
+    expect(settings.defaultMaxRounds).toBe(5);
+    expect(settings.defaultSearchMode).toBe("off");
+  });
+
   test("health and presets endpoints respond cleanly", async () => {
     const h = await app.request("/api/health");
     expect(h.status).toBe(200);

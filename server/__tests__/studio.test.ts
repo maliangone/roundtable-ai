@@ -434,18 +434,69 @@ test("anonymous chair grades each speech once, finalizes pending grades, and awa
   expect(leaders(table().map(row => ({ ...row, average: 80 })))).toHaveLength(2);
 });
 
-test("scored standard mode clips the public body without discarding stance", async () => {
+test("scored standard replies stream and persist past 800 characters without stance metadata", async () => {
   const calls: ModelRunInput[] = [];
+  const body = "文".repeat(1000) + "完整结尾";
   const m = manager(async input => {
     calls.push(input);
-    return answer("文".repeat(1000) + '\n```stance\n{"status":"agree","disagreements":[]}\n```');
+    const debate = input.systemPrompt.includes("Cross-Examination");
+    const parts = [body.slice(0, 700), body.slice(700)];
+    if (debate) parts.push("\n``", "`StA", 'nCe\n{"status":"agree","disagreements":[]}\n```');
+    for (const text of parts) input.onEvent({ type: "delta", text });
+    return answer(parts.join(""));
   });
   const { id } = m.createAndStartDebate({ ...config, studio: { scoring: true } });
+  const streamed = new Map<string, string>();
+  const off = m.subscribe(id, ev => {
+    if (ev.type === "turn_delta") {
+      const key = String(ev.turnId);
+      streamed.set(key, (streamed.get(key) ?? "") + ev.delta);
+    }
+  });
   await m.waitForCompletion(id);
-  expect(calls[0].systemPrompt).toContain("800");
+  off();
+  expect(calls[0].systemPrompt).not.toContain("800");
   expect(calls[0].userPrompt).toContain("2/2");
-  expect(calls[2].userPrompt).not.toContain("文".repeat(801));
-  expect(listTurnsByDebate(id)[2].stance?.status).toBe("agree");
+  expect(calls[2].userPrompt).toContain(body);
+  const turns = listTurnsByDebate(id);
+  expect(turns[0].content).toBe(body);
+  expect(streamed.get(turns[2].id)?.trim()).toBe(body);
+  expect(turns[2].content).toBe(body);
+  expect(turns[2].stance?.status).toBe("agree");
+});
+
+test("resumed standard CLI seats receive parallel peers and new guidance, cold calls keep context", async () => {
+  const pool = new SeatSessions();
+  const requests: ModelRunInput[] = [];
+  const m = manager(input => pool.run(input, async (request, session) => {
+    if (session) session.threadId = request.model;
+    if (request.seat) requests.push(request);
+    return answer(request.model + "-speech-" + requests.length);
+  }));
+  try {
+    const { id } = m.createAndStartDebate({ ...config, context: "stable-background",
+      participants: ["one", "two"].map(model => ({ providerId: "worker", model })),
+      studio: { scoring: true },
+    });
+    await m.waitForCompletion(id);
+    expect(requests[0].userPrompt).toContain("stable-background");
+    for (const req of requests.slice(2, 4)) {
+      expect(req.userPrompt).not.toContain("stable-background");
+      expect(req.userPrompt).not.toContain(req.model + "-speech");
+      expect(req.userPrompt).toContain((req.model === "one" ? "two" : "one") + "-speech");
+      expect(req.userPrompt).toContain("1/2");
+    }
+    m.interjectAndContinue(id, "new-guidance");
+    await m.waitForCompletion(id);
+    expect(requests[4].userPrompt).toContain("Human moderator: new-guidance");
+    expect(requests[4].userPrompt).not.toContain("stable-background");
+    pool.clear();
+    m.interjectAndContinue(id, "another-guidance");
+    await m.waitForCompletion(id);
+    expect(requests[6].userPrompt).toContain("stable-background");
+    expect(requests[6].userPrompt).toContain("new-guidance");
+    expect(requests[6].userPrompt).toContain("another-guidance");
+  } finally { pool.clear(); }
 });
 
 test("failed automatic helper attempts consume the same two-call chat budget", async () => {
@@ -700,4 +751,30 @@ test("quick groups can opt into seat effort while existing chats keep auto-low",
     await m.waitForCompletion(debate.id);
     expect(debate.participants[0].reasoningEffort).toBe(useSeatEffort ? "high" : "low");
   }
+});
+
+test("ten parallel CLI seats resume with bounded peer text and keep full originals", async () => {
+  const pool = new SeatSessions();
+  const requests: ModelRunInput[] = [];
+  const body = "文".repeat(5000);
+  const m = manager(input => pool.run(input, async (request, session) => {
+    if (session) session.threadId = request.model;
+    if (request.seat) requests.push(request);
+    return answer(request.model + body);
+  }));
+  try {
+    const { id } = m.createAndStartDebate({ ...config,
+      participants: Array.from({ length: 10 }, (_, i) => ({ providerId: "worker", model: "speaker-" + i })),
+      studio: { scoring: true },
+    });
+    await m.waitForCompletion(id);
+    expect(requests).toHaveLength(20);
+    for (const req of requests.slice(10)) {
+      expect(req.userPrompt).toContain("Previous Round Peer Arguments (Round 1)");
+      expect(req.userPrompt.split("[… compacted …]")).toHaveLength(10);
+      expect(req.userPrompt).not.toContain(req.model + "文");
+      expect(req.userPrompt.match(/文/g)!.length).toBeLessThanOrEqual(16000);
+    }
+    expect(listTurnsByDebate(id)[0].content).toContain(body);
+  } finally { pool.clear(); }
 });

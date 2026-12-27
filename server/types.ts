@@ -115,6 +115,7 @@ export interface SearchSettings {
 export interface AppSettings {
   helpers?: import("../shared/helpers.ts").HelperSettings;
   search: SearchSettings;
+  discussion?: import("../shared/discussion.ts").DiscussionDefaults;
   defaultMaxRounds: number;
   defaultAnonymousMode: boolean;
   defaultSearchMode: SearchMode;
@@ -132,6 +133,7 @@ export interface SanitizedAppSettings {
     exaKeyPreview: string;
     searxngUrl: string;
   };
+  discussion?: import("../shared/discussion.ts").DiscussionDefaults;
   defaultMaxRounds: number;
   defaultAnonymousMode: boolean;
   defaultSearchMode: SearchMode;
@@ -441,6 +443,7 @@ export function sanitizeSettings(s: AppSettings): SanitizedAppSettings {
       searxngUrl: s.search.searxngUrl,
     },
     helpers: s.helpers,
+    discussion: s.discussion,
     defaultMaxRounds: s.defaultMaxRounds,
     defaultAnonymousMode: s.defaultAnonymousMode,
     defaultSearchMode: s.defaultSearchMode,

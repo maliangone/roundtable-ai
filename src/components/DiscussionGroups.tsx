@@ -55,6 +55,7 @@ export function useDiscussionGroups(projectId: string, draft: boolean, setTopic:
     appliedProject.current = projectId;
     const group = groups.find(g => g.id === defaultId);
     if (group && !(first && draft)) choose(group);
+    else select("");
   }, [book, projectId, draft, busy]);
 
   async function write(next: Book, id: string) {

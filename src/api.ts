@@ -90,6 +90,7 @@ export interface AppSettings {
     exaKeyPreview: string;
     searxngUrl: string;
   };
+  discussion?: import("../shared/discussion.ts").DiscussionDefaults;
   defaultMaxRounds: number;
   defaultAnonymousMode: boolean;
   defaultSearchMode: SearchMode;
