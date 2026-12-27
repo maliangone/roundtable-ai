@@ -709,21 +709,28 @@ export default function App() {
     }
   }
 
-  async function handleDelete(id: string) {
-    try {
-      await api.deleteDebate(id);
-      if (activeDebateIdRef.current === id) {
-        setActiveDebateId(null);
-      }
-      await refreshDebates();
-    } catch (err) {
-      showToast(
-        tr(
-          `删除失败：${err instanceof Error ? err.message : String(err)}`,
-          `Delete failed: ${err instanceof Error ? err.message : String(err)}`
-        )
-      );
+  async function handleEditHistory(id: string, patch: Partial<Pick<DebateSummary, "title" | "pinned">>) {
+    await api.editDebateHistory(id, patch);
+    const { title } = patch;
+    if (title) {
+      const cached = debateCacheRef.current.get(id);
+      if (cached) cached.debate = { ...cached.debate, title };
+      setActiveDebate(prev => prev?.id === id ? { ...prev, title } : prev);
     }
+    setDebates(prev => prev.map(d => d.id === id ? { ...d, ...patch } : d)
+      .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt));
+  }
+
+  async function handleDelete(id: string) {
+    await api.deleteDebate(id);
+    debateCacheRef.current.delete(id);
+    setDebates(prev => prev.filter(d => d.id !== id));
+    if (activeDebateIdRef.current === id) {
+      setActiveDebateId(null);
+      setComposerDraft(null);
+      setMenu(false);
+    }
+    void refreshDebates().catch(err => showToast(String(err)));
   }
 
   function openSettings(tab: "discussion" | "subscriptions" | "api" | "search" = "subscriptions") {
@@ -794,6 +801,7 @@ export default function App() {
           setComposerDraft(null);
           setActiveDebateId(null);
         }}
+        onEditHistory={handleEditHistory}
         onDelete={handleDelete}
         onOpenSettings={(tab) => { setMenu(false); openSettings(tab); }}
         onShutdown={handleShutdown}

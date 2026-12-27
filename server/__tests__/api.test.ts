@@ -150,6 +150,34 @@ describe("Hono HTTP API", () => {
     expect(detail.notes[0].watchlist.length).toBe(5);
   });
 
+  test("history edits preserve topic and activity time, validate input and isolate deletion", async () => {
+    const make = (id: string) => createDebate({
+      id, title: id, topic: "Original question", context: "", status: "consensus",
+      maxRounds: 2, currentRound: 2, anonymousMode: true, searchMode: "auto",
+      projectId: null, useProjectMemory: false, synthesizer: null, participants: [],
+      synthesisContent: "Answer", synthesisSources: [],
+    });
+    const first = make("first");
+    make("other");
+    const url = "/api/debates/first";
+    const patch = (body: unknown) => app.request(url, { method: "PATCH", body: JSON.stringify(body) });
+    for (const bad of [{}, { title: "  " }, { title: "x".repeat(121) }, { topic: "changed" }, { pinned: 1 }]) {
+      expect((await patch(bad)).status).toBe(400);
+    }
+    expect((await patch({ title: "  讨论一  " })).status).toBe(200);
+    expect((await patch({ pinned: true })).status).toBe(200);
+    const list = async () => (await (await app.request("/api/debates")).json() as { debates: { id: string; pinned: boolean }[] }).debates;
+    expect((await list())[0]).toMatchObject({ id: first.id, pinned: true, title: "讨论一", updatedAt: first.updatedAt });
+    expect(await (await app.request(url)).json()).toMatchObject({
+      debate: { title: "讨论一", topic: first.topic, synthesisContent: "Answer" },
+    });
+    expect((await patch({ pinned: false })).status).toBe(200);
+    expect((await list()).find(d => d.id === first.id)?.pinned).toBe(false);
+    expect((await app.request(url, { method: "DELETE" })).status).toBe(200);
+    expect((await patch({ pinned: true })).status).toBe(404);
+    expect((await list()).map(d => d.id)).toEqual(["other"]);
+  });
+
   test("markdown export includes trajectory table, synthesis, and transcript", async () => {
     const d = createDebate({
       id: "exp-1",

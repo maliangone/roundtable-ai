@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
   AlertTriangle,
@@ -7,7 +7,7 @@ import {
   Power,
   Search,
   Settings,
-  Trash2,
+  Trash2, MoreHorizontal, Download, Pencil, Pin, PinOff, X,
   XCircle,
   MessageSquareText,
   BookOpen,
@@ -31,7 +31,8 @@ interface SidebarProps {
   onOpenProjectKb: (projectId: string) => void;
   onSelect: (id: string) => void;
   onNew: () => void;
-  onDelete: (id: string) => void;
+  onDelete: (id: string) => Promise<void>;
+  onEditHistory: (id: string, patch: Partial<Pick<DebateSummary, "title" | "pinned">>) => Promise<void>;
   onOpenSettings: (tab?: "discussion" | "subscriptions" | "api" | "search") => void;
   onShutdown: () => Promise<void>;
 }
@@ -91,6 +92,7 @@ export function Sidebar({
   onSelect,
   onNew,
   onDelete,
+  onEditHistory,
   onOpenSettings,
   onShutdown,
 }: SidebarProps) {
@@ -98,6 +100,8 @@ export function Sidebar({
   const { theme, setTheme } = useTheme();
   const [creatingProj, setCreatingProj] = useState(false);
   const [newProjName, setNewProjName] = useState("");
+  const [managing, setManaging] = useState<string | null>(null);
+  const target = debates.find(d => d.id === managing);
   const [searchTerm, setSearchTerm] = useState("");
   const [confirmShutdown, setConfirmShutdown] = useState(false);
 
@@ -255,34 +259,28 @@ export function Sidebar({
               return (
                 <div
                   key={d.id}
-                  onClick={() => onSelect(d.id)}
-                  className={`group relative cursor-pointer rounded-lg border px-2.5 py-2 transition ${
-                    active
-                      ? "border-stone-300 bg-stone-100/90"
-                      : "border-transparent hover:border-stone-200 hover:bg-stone-50"
+                  className={`flex items-center rounded-lg border transition ${
+                    active ? "border-stone-300 bg-stone-100/90" : "border-transparent hover:border-stone-200 hover:bg-stone-50"
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-1.5">
-                    <div className="line-clamp-2 text-[12.5px] font-medium leading-snug text-stone-800">
+                  <button type="button" onClick={() => onSelect(d.id)} aria-current={active ? "page" : undefined}
+                    className="min-w-0 flex-1 cursor-pointer py-2 pl-2.5 text-left">
+                    <span className="line-clamp-2 break-words text-[12.5px] font-medium leading-snug text-stone-800">
+                      {d.pinned && <Pin aria-label={tr("已置顶", "Pinned")} className="mr-1 inline size-3 text-emerald-700"/>}
                       {d.title}
-                    </div>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onDelete(d.id);
-                      }}
-                      title={tr("删除", "Delete")}
-                      className="rounded p-1 text-stone-400 opacity-0 transition hover:bg-stone-200 hover:text-rose-600 group-hover:opacity-100 cursor-pointer"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
-                  </div>
-                  <div className="mt-1.5 flex items-center justify-between gap-2">
-                    <StatusBadge status={d.status} />
-                    <span className="text-[10px] text-stone-400 tabular-nums">
-                      {d.participantCount}M · R{Math.max(d.currentRound, 1)}
                     </span>
-                  </div>
+                    <span className="mt-1.5 flex items-center justify-between gap-2">
+                      <StatusBadge status={d.status} />
+                      <span className="text-[10px] text-stone-400 tabular-nums">
+                        {d.participantCount}M · R{Math.max(d.currentRound, 1)}
+                      </span>
+                    </span>
+                  </button>
+                  <button type="button" aria-haspopup="dialog" aria-label={tr("管理讨论", "Manage discussion") + " · " + d.title}
+                    onClick={() => setManaging(d.id)}
+                    className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-lg text-stone-500 hover:bg-stone-200">
+                    <MoreHorizontal className="size-5"/>
+                  </button>
                 </div>
               );
             })}
@@ -385,6 +383,87 @@ export function Sidebar({
           </button>
         </div>
       </div>
+      {target && <HistoryActions key={target.id} debate={target} onClose={() => setManaging(null)}
+        onEditHistory={onEditHistory} onDelete={onDelete}/>}
     </aside>
   );
+}
+
+function HistoryActions({ debate, onClose, onEditHistory, onDelete }: Pick<SidebarProps, "onEditHistory" | "onDelete"> & {
+  debate: DebateSummary;
+  onClose: () => void;
+}) {
+  const { tr } = useI18n();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [mode, setMode] = useState<"menu" | "rename" | "delete">("menu");
+  const [title, setTitle] = useState(debate.title);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const node = dialog.current!;
+    node.showModal();
+    return () => node.close();
+  }, []);
+  async function save(action: () => Promise<void>) {
+    setBusy(true);
+    setError("");
+    try {
+      await action();
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setBusy(false);
+    }
+  }
+  const row = "flex min-h-12 w-full cursor-pointer items-center gap-3 rounded-lg px-3 text-sm hover:bg-stone-100";
+  const pinLabel = debate.pinned ? tr("取消置顶", "Unpin") : tr("置顶", "Pin");
+  const action = mode === "delete" ? tr("确认删除", "Confirm deletion") : tr("保存", "Save");
+  return <dialog ref={dialog} aria-labelledby="history-heading"
+    className="m-auto w-[min(92vw,23rem)] rounded-2xl bg-white p-4 text-stone-900 shadow-xl backdrop:bg-black/40"
+    onKeyDown={e => e.stopPropagation()}
+    onCancel={e => { e.preventDefault(); if (!busy) onClose(); }}>
+    <div className="mb-2 flex items-center justify-between gap-2">
+      <h2 id="history-heading" className="line-clamp-2 break-words text-sm font-semibold">
+        {mode === "rename" ? tr("重命名讨论", "Rename discussion") : debate.title}
+      </h2>
+      <button type="button" className="grid size-10 shrink-0 cursor-pointer place-items-center rounded-full hover:bg-stone-100"
+        aria-label={tr("关闭", "Close")} disabled={busy} onClick={onClose}><X size={18}/></button>
+    </div>
+    <fieldset disabled={busy} className="min-w-0 disabled:opacity-60">
+      {mode === "menu" ? <>
+        <button className={row} onClick={() => { setError(""); setMode("rename"); }}>
+          <Pencil size={17}/>{tr("重命名", "Rename")}
+        </button>
+        <button className={row} onClick={() => save(() => onEditHistory(debate.id, { pinned: !debate.pinned }))}>
+          {debate.pinned ? <PinOff size={17}/> : <Pin size={17}/>}{pinLabel}
+        </button>
+        <a className={row} href={`/api/debates/${encodeURIComponent(debate.id)}/export`} onClick={onClose}>
+          <Download size={17}/>{tr("导出 Markdown", "Export Markdown")}
+        </a>
+        <button className={row + " text-rose-700"} onClick={() => { setError(""); setMode("delete"); }}>
+          <Trash2 size={17}/>{tr("删除", "Delete")}
+        </button>
+      </> : <form onSubmit={e => {
+        e.preventDefault();
+        if (mode === "delete") void save(() => onDelete(debate.id));
+        else if (title.trim()) void save(() => onEditHistory(debate.id, { title: title.trim() }));
+      }}>
+        {mode === "rename" ? <input autoFocus aria-label={tr("讨论标题", "Discussion title")} maxLength={120}
+          className="w-full rounded-lg border border-stone-300 bg-white p-2" value={title}
+          onFocus={e => e.target.select()} onChange={e => setTitle(e.target.value)}/> :
+          <p className="text-sm leading-relaxed text-stone-600">
+            {debate.status === "running" && tr("这会停止正在进行的讨论。", "This stops the running discussion. ")}
+            {tr("将永久删除这场讨论的发言、总结和审计记录，无法恢复。", "All turns, summaries and audit records for this discussion will be permanently deleted.")}
+          </p>}
+        <div className="mt-5 flex justify-end gap-2 text-sm">
+          <button type="button" className="min-h-11 cursor-pointer px-4" onClick={onClose}>{tr("取消", "Cancel")}</button>
+          <button type="submit" disabled={mode === "rename" && !title.trim()}
+            className={`min-h-11 cursor-pointer rounded-lg px-4 text-white disabled:opacity-40 ${mode === "delete" ? "bg-rose-700" : "bg-stone-900"}`}>
+            {action}
+          </button>
+        </div>
+      </form>}
+    </fieldset>
+    {error && <p role="alert" className="mt-2 text-xs text-rose-700">{error}</p>}
+  </dialog>;
 }

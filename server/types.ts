@@ -264,6 +264,7 @@ export interface DebateRecord {
 }
 
 export interface DebateSummary {
+  pinned: boolean;
   id: string;
   title: string;
   status: DebateStatus;

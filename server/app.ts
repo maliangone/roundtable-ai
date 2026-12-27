@@ -11,6 +11,7 @@ import {
   createProject,
   createProjectDecision,
   deleteDebate,
+  editDebateHistory,
   deleteProject,
   deleteProjectDecision,
   deleteProjectEvidence,
@@ -767,6 +768,17 @@ export function createApp(opts?: {
     if (!debate) return c.json({ error: "未找到该讨论" }, 404);
     const turns = debateManager.getTurnsSnapshot(debate.id);
     return c.json({ debate: { ...debate, turns }, running: debateManager.isRunning(debate.id) });
+  });
+
+  const historyPatch = z.object({
+    title: z.string().trim().min(1).max(120).regex(/^[^\r\n]+$/).optional(),
+    pinned: z.boolean().optional(),
+  }).strict().refine(p => p.title !== undefined || p.pinned !== undefined);
+  app.patch("/api/debates/:id", async (c) => {
+    const parsed = historyPatch.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "请检查讨论标题或置顶设置" }, 400);
+    if (!editDebateHistory(c.req.param("id"), parsed.data)) return c.json({ error: "未找到该讨论" }, 404);
+    return c.json({ ok: true });
   });
 
   app.delete("/api/debates/:id", (c) => {

@@ -25,6 +25,19 @@ submitted = []
 
 def respond(route):
     path = urlparse(route.request.url).path
+    if path == "/api/debates/recent/export":
+        return route.fulfill(body="# recent", headers={"Content-Disposition": "attachment; filename=recent.md"})
+    if path == "/api/debates/past":
+        records = fixtures["debates"]["debates"]
+        item = next(d for d in records if d["id"] == "past")
+        if route.request.method == "PATCH":
+            item.update(route.request.post_data_json)
+            records.sort(key=lambda d: not d["pinned"])
+        elif route.request.method == "DELETE":
+            records.remove(item)
+        else:
+            return route.fulfill(json=dict(debate=item, running=False))
+        return route.fulfill(json={"ok": True})
     if path == "/api/groups" and route.request.method == "PUT":
         book.update(route.request.post_data_json)
     if path == "/api/settings" and route.request.method == "PUT":
@@ -143,5 +156,48 @@ with sync_playwright() as playwright:
     with page.expect_response("**/api/debates"):
         page.get_by_text("开始辩论", exact=True).click()
     assert submitted[-1]["maxRounds"] == 5 and submitted[-1]["studio"]["host"]
+    # History actions are always visible on touch screens. Managing a row
+    # must never select it or start a new debate.
+    records = fixtures["debates"]["debates"]
+    for key in ("recent", "past"):
+        records.append(dict(id=key, title=key, pinned=False, topic="Original", context="", turns=[],
+                            status="consensus", participants=[], participantCount=0, currentRound=2,
+                            maxRounds=2, synthesisContent="Answer", synthesisSources=[], updatedAt=1, createdAt=1))
+    page.reload()
+    page.evaluate("releaseGroups()")
+    nav = page.get_by_label("讨论菜单")
+    nav.click()
+    def manage(name):
+        page.get_by_role("button", name="管理讨论 · " + name).click()
+    manage("past")
+    dialog.get_by_text("重命名", exact=True).click()
+    dialog.get_by_label("讨论标题").fill("  历史讨论  ")
+    dialog.get_by_text("保存", exact=True).click()
+    manage("历史讨论")
+    dialog.get_by_text("置顶", exact=True).click()
+    expect(page.get_by_role("button", name="管理讨论 · ").first).to_have_accessible_name("管理讨论 · 历史讨论")
+    assert not urlparse(page.url).fragment
+    manage("历史讨论")
+    dialog.get_by_text("删除", exact=True).click()
+    dialog.get_by_text("取消", exact=True).click()
+    assert len(records) == 2
+    page.get_by_text("历史讨论", exact=True).click()
+    expect(page.get_by_role("heading", name="历史讨论")).to_be_visible()
+    nav.click()
+    manage("历史讨论")
+    dialog.get_by_text("删除", exact=True).click()
+    dialog.get_by_text("确认删除", exact=True).click()
+    expect(topic).to_be_visible()
+    assert [d["id"] for d in records] == ["recent"]
+    expect(page).to_have_url("http://localhost/")
+    page.set_viewport_size({"width": 1280, "height": 840})
+    manage("recent")
+    expect(dialog.get_by_text("导出 Markdown")).to_have_attribute("href", "/api/debates/recent/export")
+    with page.expect_download() as export:
+        dialog.get_by_text("导出 Markdown").click()
+    assert export.value.suggested_filename == "recent.md", export.value.suggested_filename
+    manage("recent")
+    page.keyboard.press("Escape")
+    expect(dialog).to_have_count(0)
     browser.close()
     print("Discussion group browser checks passed")

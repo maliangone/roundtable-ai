@@ -208,6 +208,9 @@ function initSchema(db: Database) {
   // Safe migration for existing debates tables created before Project memory existed
   const cols = db.query("PRAGMA table_info(debates)").all() as Array<{ name: string }>;
   const colNames = new Set(cols.map((c) => c.name));
+  if (!colNames.has("pinned")) {
+    db.exec("ALTER TABLE debates ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;");
+  }
   if (!colNames.has("project_id")) {
     db.exec("ALTER TABLE debates ADD COLUMN project_id TEXT REFERENCES projects(id) ON DELETE SET NULL;");
   }
@@ -408,6 +411,7 @@ export function saveSettings(next: AppSettings): AppSettings {
 // --- Debates ---
 
 interface DebateRow {
+  pinned: number;
   id: string;
   title: string;
   topic: string;
@@ -497,9 +501,9 @@ export function listDebates(projectId?: string | null): DebateSummary[] {
   const rows = (
     projectId
       ? getDb()
-          .query("SELECT * FROM debates WHERE project_id = ? ORDER BY updated_at DESC")
+          .query("SELECT * FROM debates WHERE project_id = ? ORDER BY pinned DESC, updated_at DESC")
           .all(projectId)
-      : getDb().query("SELECT * FROM debates ORDER BY updated_at DESC").all()
+      : getDb().query("SELECT * FROM debates ORDER BY pinned DESC, updated_at DESC").all()
   ) as DebateRow[];
   return rows.map((row) => {
     const participants = parseJson<ParticipantConfig[]>(row.participants_json, []);
@@ -507,6 +511,7 @@ export function listDebates(projectId?: string | null): DebateSummary[] {
     return {
       id: row.id,
       title: row.title,
+      pinned: Boolean(row.pinned),
       status: row.status as DebateStatus,
       maxRounds: row.max_rounds,
       currentRound: row.current_round,
@@ -570,6 +575,14 @@ export function updateDebate(
   getDb()
     .query(`UPDATE debates SET ${sets.join(", ")} WHERE id = ?`)
     .run(...params);
+}
+
+// Managing history must not change the last activity time or the original topic.
+export function editDebateHistory(id: string, patch: { title?: string; pinned?: boolean }): boolean {
+  const result = getDb().query(
+    "UPDATE debates SET title = COALESCE(?, title), pinned = COALESCE(?, pinned) WHERE id = ?"
+  ).run(patch.title ?? null, patch.pinned === undefined ? null : Number(patch.pinned), id);
+  return result.changes > 0;
 }
 
 export function deleteDebate(id: string): boolean {

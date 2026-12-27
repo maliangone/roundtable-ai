@@ -887,6 +887,7 @@ export class DebateManager {
   }
 
   cancelDebate(debateId: string): void {
+    cliSessions.clear(debateId);
     const state = this.active.get(debateId);
     if (state) {
       state.runToken++;

@@ -228,6 +228,7 @@ export interface Turn {
 }
 
 export interface DebateSummary {
+  pinned: boolean;
   id: string;
   title: string;
   status: DebateStatus;
@@ -406,6 +407,8 @@ export const api = {
     }>;
     synthesizer?: { providerId: string; model: string; reasoningEffort?: ReasoningEffort } | null;
   }) => req<{ debate: Debate }>("/api/debates", { method: "POST", body: JSON.stringify(body) }),
+  editDebateHistory: (id: string, patch: Partial<Pick<DebateSummary, "title" | "pinned">>) =>
+    req<{ ok: boolean }>(`/api/debates/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
   deleteDebate: (id: string) =>
     req<{ ok: boolean }>(`/api/debates/${encodeURIComponent(id)}`, { method: "DELETE" }),
   resume: (id: string) =>
