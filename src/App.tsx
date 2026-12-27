@@ -504,7 +504,7 @@ export default function App() {
     topic: string;
     context?: string;
     maxRounds: number;
-    studio?: { maskIdentities?: boolean; quick?: boolean; host?: boolean; scoring?: boolean; workerId?: string; workerModel?: string; audit?: boolean };
+    studio?: { maskIdentities?: boolean; quick?: boolean; useSeatEffort?: boolean; host?: boolean; scoring?: boolean; workerId?: string; workerModel?: string; audit?: boolean };
     anonymousMode: boolean;
     searchMode: SearchMode;
     projectId?: string | null;
@@ -527,7 +527,9 @@ export default function App() {
     setRunning(true);
     setActiveDebateId(debate.id);
     setStreamKey((k) => k + 1);
-    void refreshDebates();
+    // Follow the destination selected in the composer, including standalone discussions.
+    if (activeProjectId !== debate.projectId) setActiveProjectId(debate.projectId ?? null);
+    else void refreshDebates();
   }
 
   async function handleChairChat(

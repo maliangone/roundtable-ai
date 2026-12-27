@@ -688,3 +688,16 @@ test("audit records the actual warm prompt and restores the snapshot on fallback
     expect(rows.filter(r => r.kind === "seat").map(r => JSON.parse(r.prompts).userPrompt)).toEqual(sent);
   } finally { pool.clear(); }
 });
+
+test("quick groups can opt into seat effort while existing chats keep auto-low", async () => {
+  for (const useSeatEffort of [false, true]) {
+    const m = manager(async () => answer("ok"));
+    const debate = m.createAndStartDebate({
+      ...config,
+      participants: participants.map(p => ({ ...p, reasoningEffort: "high" as const })),
+      studio: { quick: true, useSeatEffort },
+    });
+    await m.waitForCompletion(debate.id);
+    expect(debate.participants[0].reasoningEffort).toBe(useSeatEffort ? "high" : "low");
+  }
+});

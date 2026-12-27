@@ -1,3 +1,5 @@
+import type { GroupBook } from "../server/app.ts";
+export type Group = GroupBook["groups"][number];
 export type ProviderKind = "subscription" | "api";
 export type ProviderProtocol =
   | "claude-cli"
@@ -239,7 +241,7 @@ export interface DebateSummary {
 }
 
 export interface Debate {
-  studio?: { maskIdentities?: boolean; quick?: boolean; host?: boolean; scoring?: boolean; workerId?: string; workerModel?: string; audit?: boolean };
+  studio?: { maskIdentities?: boolean; quick?: boolean; useSeatEffort?: boolean; host?: boolean; scoring?: boolean; workerId?: string; workerModel?: string; audit?: boolean };
   id: string;
   title: string;
   topic: string;
@@ -277,6 +279,8 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  getGroups: () => req<GroupBook>("/api/groups"),
+  saveGroups: (book: GroupBook) => req<GroupBook>("/api/groups", { method: "PUT", body: JSON.stringify(book) }),
   getPresets: () => req<{ presets: Preset[] }>("/api/presets"),
   getDiscovery: () => req<DiscoveryResult>("/api/discovery"),
   rescanDiscovery: () =>
@@ -387,7 +391,7 @@ export const api = {
     topic: string;
     context?: string;
     maxRounds: number;
-    studio?: { maskIdentities?: boolean; quick?: boolean; host?: boolean; scoring?: boolean; workerId?: string; workerModel?: string; audit?: boolean };
+    studio?: { maskIdentities?: boolean; quick?: boolean; useSeatEffort?: boolean; host?: boolean; scoring?: boolean; workerId?: string; workerModel?: string; audit?: boolean };
     anonymousMode: boolean;
     searchMode: SearchMode;
     language?: DebateLanguage;
