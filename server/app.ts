@@ -1,4 +1,4 @@
-import { GROUP_LIMIT, groupNamePattern } from "../shared/groups.ts";
+import { DEFAULT_LIMIT, GROUP_LIMIT, groupNamePattern, type GroupBook } from "../shared/groups.ts";
 import { leaders, scoreTable, type ChairCall } from "../shared/credits.ts";
 import { callDetail, listCalls } from "./debate/studio.ts";
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -164,18 +164,23 @@ const groupSchema = createDebateSchema.pick({
 const groupBook = z.object({
   revision: z.number().int().nonnegative(),
   groups: z.array(groupSchema).max(GROUP_LIMIT),
-  defaults: z.array(z.object({ projectId: z.string().max(128), groupId: z.string() })),
+  defaults: z.array(z.object({ projectId: z.string().max(128), groupId: z.string().max(64) })).max(DEFAULT_LIMIT),
 }).refine(({ groups, defaults }) => {
   const ids = new Set(groups.map(g => g.id));
   return ids.size === groups.length && new Set(groups.map(g => g.name.toLowerCase())).size === groups.length &&
     new Set(defaults.map(d => d.projectId)).size === defaults.length && defaults.every(d => ids.has(d.groupId));
 });
-export type GroupBook = z.infer<typeof groupBook>;
+
 
 function readGroups(): GroupBook {
   const row = getDb().query("SELECT value_json FROM app_settings WHERE key='groups'").get() as { value_json: string } | null;
   if (!row) return { revision: 0, groups: [], defaults: [] };
-  return groupBook.parse(JSON.parse(row.value_json));
+  try {
+    return groupBook.parse(JSON.parse(row.value_json));
+  } catch {
+    // Leave the original intact until an explicit save. Never log role text.
+    return { revision: 0, groups: [], defaults: [], recovery: true };
+  }
 }
 
 const projectSchema = z.object({
@@ -481,12 +486,16 @@ export function createApp(opts?: {
     const next = getDb().transaction(() => {
       const current = readGroups();
       if (parsed.data.revision !== current.revision) return null;
+      if (current.recovery) {
+        getDb().query("INSERT INTO app_settings (key, value_json) SELECT ?, value_json FROM app_settings WHERE key='groups'")
+          .run("groups-backup-" + randomUUID());
+      }
       const book = { ...parsed.data, revision: current.revision + 1 };
       book.defaults = book.defaults.filter(d => !d.projectId || getProjectById(d.projectId));
       getDb().query("INSERT INTO app_settings (key, value_json) VALUES ('groups', ?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json")
         .run(JSON.stringify(book));
       return book;
-    })();
+    }).immediate();
     return next ? c.json(next) : c.json({ error: "GROUP_CONFLICT" }, 409);
   });
 

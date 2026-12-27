@@ -1,5 +1,4 @@
 import { DiscussionGroups, useDiscussionGroups } from "./DiscussionGroups.tsx";
-import { mention } from "../../shared/groups.ts";
 import { Brand, Avatar } from "./Identity.tsx";
 import { helpers } from "../../shared/helpers.ts";
 import { useEffect, useState } from "react";
@@ -348,7 +347,7 @@ export function NewDebateComposer({
     })),
     synthesizer: judge ? { providerId: judge.providerId, model: judge.model, reasoningEffort: customSynthEffort || undefined } : null,
   };
-  const groups = useDiscussionGroups(projectId, !!initialDraft, g => {
+  const groups = useDiscussionGroups(projectId, !!initialDraft, setTopic, g => {
     setSelected(g.participants.map((slot, i) => ({ ...slot, key: g.id + "-" + i })));
     setCustomSynthKey(g.synthesizer ? g.synthesizer.providerId + "::" + g.synthesizer.model : "");
     setCustomSynthEffort(g.synthesizer?.reasoningEffort ?? "");
@@ -378,8 +377,6 @@ export function NewDebateComposer({
   async function handleSubmit() {
     setError(null);
     if (!topic.trim()) return setError(tr("请输入讨论议题", "Enter a topic"));
-    if (groups.book?.groups.length && (mention(topic) || /^[@＠][\p{L}\p{N}_-]+$/u.test(topic)))
-      return setError(tr("请点选已有讨论组，再输入议题。", "Select a saved group and enter a topic."));
     if (invalid) return setError(invalid);
     setSubmitting(true);
     try {
@@ -498,21 +495,22 @@ export function NewDebateComposer({
             />
           </div>
 
+          <div className="space-y-4" onClickCapture={groups.markManual} onChangeCapture={groups.markManual}>
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex rounded-lg bg-stone-100 p-1">
-                {[false, true].map(mode => <button key={String(mode)} aria-pressed={quick === mode}
+                {[false, true].map(mode => <button type="button" key={String(mode)} aria-pressed={quick === mode}
                   onClick={() => setQuick(mode)} className="cursor-pointer rounded-md px-4 py-1.5 text-xs font-medium text-stone-500 aria-pressed:bg-white aria-pressed:text-stone-950 aria-pressed:shadow-sm">
                   {mode ? tr("快聊", "Chat") : tr("辩论", "Debate")}
                 </button>)}
               </div>
-              <button aria-expanded={editing} onClick={() => setEditing(!editing)} className="flex items-center gap-1 text-xs font-medium text-emerald-800 cursor-pointer">
+              <button type="button" aria-expanded={editing} onClick={() => setEditing(!editing)} className="flex items-center gap-1 text-xs font-medium text-emerald-800 cursor-pointer">
                 <Users className="size-4"/>{editing ? tr("收起", "Collapse") : tr("调整阵容", "Edit seats")}
                 {editing ? <ChevronUp className="size-4"/> : <ChevronDown className="size-4"/>}
               </button>
             </div>
             {!editing && <div className="flex flex-wrap gap-2">
-              {selected.map(slot => <button key={slot.key} onClick={() => setEditing(true)}
+              {selected.map(slot => <button type="button" key={slot.key} onClick={() => setEditing(true)}
                 className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-stone-200 px-2.5 py-2 text-xs hover:bg-stone-50 cursor-pointer">
                 <Brand source={providers.find(p => p.id === slot.providerId) ?? {}}/>
                 <span className="truncate">{slot.model || "—"}</span>
@@ -939,6 +937,8 @@ export function NewDebateComposer({
               </div>
             </div>
           )}
+
+          </div>
 
           {error && (
             <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">

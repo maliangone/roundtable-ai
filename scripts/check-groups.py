@@ -1,0 +1,83 @@
+"""Run after bun run build, pip install playwright and playwright install chromium.
+Optional CHROMIUM_PATH points to a system Chromium. All requests are intercepted.
+"""
+import os
+from pathlib import Path
+from urllib.parse import urlparse
+
+from playwright.sync_api import expect, sync_playwright
+
+dist = Path(__file__).resolve().parents[1] / "dist"
+providers = [
+    dict(id=name, name=name, protocol="codex-cli", enabled=True, models=[name],
+         defaultModel=name, kind="subscription", extra={})
+    for name in ("Alpha", "Beta", "Gamma")
+]
+group = dict(id="team", name="Team", quick=True, scoring=False, host=True,
+             anonymousMode=True, maxRounds=3, searchMode="auto", workerId="off",
+             maskIdentities=False, participants=[dict(model=n, providerId=n) for n in ("Beta", "Alpha")])
+book = dict(groups=[group], defaults=[dict(projectId="", groupId="team")], revision=1)
+fixtures = dict(groups=book, providers=dict(providers=providers), projects=dict(projects=[]),
+                settings=dict(settings={}), presets=dict(presets=[]), debates=dict(debates=[]),
+                discovery=dict(subscriptions=[], magpie=dict(detected=False)))
+submitted = []
+
+
+def respond(route):
+    path = urlparse(route.request.url).path
+    if path == "/api/debates" and route.request.method == "POST":
+        submitted.append(route.request.post_data_json)
+        return route.fulfill(status=400, json={"error": "Stop before model invocation"})
+    if path.startswith("/api/"):
+        return route.fulfill(json=fixtures.get(path[5:], {}))
+    asset = (dist / (path.lstrip("/") or "index.html")).resolve()
+    if asset.is_relative_to(dist) and asset.is_file():
+        return route.fulfill(path=asset)
+    return route.abort()
+
+
+with sync_playwright() as playwright:
+    browser = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
+    page = browser.new_page(viewport={"width": 390, "height": 844}, locale="zh-CN")
+    page.route("**/*", respond)
+    page.add_init_script("""{
+      const fetch = window.fetch.bind(window);
+      const gate = new Promise(resolve => window.releaseGroups = resolve);
+      window.fetch = async (url, opts) => {
+        if (url === '/api/groups') await gate;
+        return fetch(url, opts);
+      };
+    }""")
+    page.goto("http://localhost/")
+    topic = page.get_by_label("讨论议题")
+    chip = page.get_by_role("button", name="@Team")
+    # A late default must not switch a manually selected mode.
+    page.get_by_text("辩论", exact=True).click()
+    page.evaluate("releaseGroups()")
+    expect(chip).to_be_visible()
+    expect(page.get_by_text("开始辩论", exact=True)).to_be_enabled()
+    page.reload()
+    page.evaluate("releaseGroups()")
+    expect(chip).to_have_attribute("aria-pressed", "true")
+    book["defaults"] = []
+    # A complete mention entered while loading should be applied once.
+    page.reload()
+    topic.fill("@team How to ship?")
+    page.evaluate("releaseGroups()")
+    expect(topic).to_have_value("How to ship?")
+    expect(chip).to_have_attribute("aria-pressed", "true")
+    expect(page.get_by_text("已临时调整，原组不变。")).to_have_count(0)
+    for text in ("@Override", "@media 查询怎么写"):
+        topic.fill(text)
+        chip.click()
+        expect(topic).to_have_value(text)
+        with page.expect_response("**/api/debates"):
+            page.get_by_text("开始快聊", exact=True).click()
+        assert submitted[-1]["topic"] == text
+        assert submitted[-1]["participants"][0]["model"] == "Beta"
+    topic.fill("@Te")
+    chip.click()
+    expect(topic).to_have_value("")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    browser.close()
+    print("Discussion group browser checks passed")

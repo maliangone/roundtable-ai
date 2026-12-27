@@ -528,7 +528,8 @@ export default function App() {
     setActiveDebateId(debate.id);
     setStreamKey((k) => k + 1);
     // Follow the destination selected in the composer, including standalone discussions.
-    if (activeProjectId !== debate.projectId) setActiveProjectId(debate.projectId ?? null);
+    const nextProjectId = debate.projectId ?? null;
+    if (activeProjectId !== nextProjectId) setActiveProjectId(nextProjectId);
     else void refreshDebates();
   }
 

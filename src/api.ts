@@ -1,5 +1,5 @@
-import type { GroupBook } from "../server/app.ts";
-export type Group = GroupBook["groups"][number];
+import type { GroupBook } from "../shared/groups.ts";
+export type { Group } from "../shared/groups.ts";
 export type ProviderKind = "subscription" | "api";
 export type ProviderProtocol =
   | "claude-cli"
