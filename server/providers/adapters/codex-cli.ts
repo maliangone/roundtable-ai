@@ -81,6 +81,10 @@ export async function runCodexCli(input: ModelRunInput, session?: CliSession): P
       message: "Codex CLI 仅支持原生搜索，已按「仅本地工具」要求关闭原生联网。",
     });
   }
+  return runCodexExec([binary], input, session);
+}
+
+export async function runCodexExec(command: string[], input: ModelRunInput, session?: CliSession): Promise<ModelRunResult> {
   const args = buildCodexCliArgs(input, session);
   const previous = session?.threadId;
   let threadId: string | undefined;
@@ -94,7 +98,7 @@ export async function runCodexCli(input: ModelRunInput, session?: CliSession): P
   let sawTurnCompleted = false;
   let fatalError: string | null = null;
 
-  const proc = Bun.spawn([binary, ...args], {
+  const proc = Bun.spawn([...command, ...args], {
     cwd: getCliSandboxDir(),
     stdin: "pipe",
     stdout: "pipe",
@@ -258,7 +262,14 @@ export async function runCodexCli(input: ModelRunInput, session?: CliSession): P
     if (signal.aborted) {
       throw signal.reason instanceof Error ? signal.reason : new Error("已取消");
     }
-    if (previous && !threadId && !sawTurnCompleted) throw new SessionLost("Codex resume failed");
+    // A provider can reject a request before thread.started. Only a missing
+    // transcript warrants another invocation with the full snapshot.
+    if (previous && !threadId && !sawTurnCompleted) {
+      const reason = fatalError || stderrBuf.trim();
+      if (/\b(?:thread|session|rollout) (?:not found|does not exist)\b|no (?:saved )?(?:thread|session|rollout) found/i.test(reason)) {
+        throw new SessionLost("Codex resume failed");
+      }
+    }
     if (fatalError) {
       throw new Error(fatalError);
     }

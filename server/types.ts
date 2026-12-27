@@ -383,6 +383,7 @@ export interface ModelRunInput {
     prefix: string;
     original: string;
     continuation?: string;
+    recordPrompt?: (prompt: string) => void;
   };
   quickReply?: boolean;
   provider: ProviderRecord;

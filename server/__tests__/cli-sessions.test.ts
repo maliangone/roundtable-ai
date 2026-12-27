@@ -1,5 +1,5 @@
 import { runClaudePrint } from "../providers/adapters/claude-cli.ts";
-import { buildCodexCliArgs } from "../providers/adapters/codex-cli.ts";
+import { buildCodexCliArgs, runCodexExec } from "../providers/adapters/codex-cli.ts";
 import { buildAntigravityCliArgs } from "../providers/adapters/antigravity-cli.ts";
 import { DEFAULT_SETTINGS } from "../db.ts";
 import { expect, test } from "bun:test";
@@ -233,6 +233,48 @@ test("Claude missing transcript rebuilds once, quota errors never replay", async
         expect(rebuilt.prompt).toEndWith("snapshot");
         expect(rebuilt.args).toContain("--no-session-persistence");
         expect(calls).toBe(3);
+      }
+    } finally { pool.clear(); }
+  }
+});
+
+test("quick chat starts clean when the predecessor slid out of the recent window", async () => {
+  const pool = new SeatSessions();
+  const { run, children } = fixture();
+  try {
+    await pool.run({ ...input(0), quickReply: true }, run);
+    const next = input(1);
+    next.quickReply = true;
+    next.seat!.continuation = undefined;
+    expect((await pool.run(next, run)).text).toBe("1:snapshot + budget");
+    expect(children[0].dead).toBe(true);
+  } finally { pool.clear(); }
+});
+
+test("Codex resume preserves early provider errors and only retries a missing thread", async () => {
+  for (const message of ["Weekly quota reached", "authentication failed", "thread not found"]) {
+    const pool = new SeatSessions();
+    let calls = 0;
+    try {
+      await pool.run(input(0), async (_, session) => {
+        session!.threadId = "saved";
+        return { text: "first", toolEvents: [], citations: [] };
+      });
+      const pending = pool.run(input(1), async (request, session) => {
+        calls++;
+        if (!session) return { text: request.userPrompt, toolEvents: [], citations: [] };
+        return runCodexExec([process.execPath, "-e", `
+          await Bun.stdin.text();
+          console.log(JSON.stringify({type:"error",message:${JSON.stringify(message)}}));
+          process.exit(1);
+        `, "--"], request, session);
+      });
+      if (message === "thread not found") {
+        expect((await pending).text).toBe("snapshot + budget");
+        expect(calls).toBe(2);
+      } else {
+        await expect(pending).rejects.toThrow(message);
+        expect(calls).toBe(1);
       }
     } finally { pool.clear(); }
   }

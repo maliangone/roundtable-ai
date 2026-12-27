@@ -128,7 +128,8 @@ export class SeatSessions {
       let entry = this.entries.get(key);
       // Require an exact predecessor in the DB snapshot. A failed, uncommitted
       // or repeated turn (including a helper follow-up) must start clean.
-      if (entry && (entry.config !== config || entry.turn !== seat.previous || entry.stream?.dead)) {
+      const missingHistory = input.quickReply && seat.continuation === undefined;
+      if (entry && (missingHistory || entry.config !== config || entry.turn !== seat.previous || entry.stream?.dead)) {
         this.drop(key);
         entry = undefined;
       }
@@ -152,6 +153,7 @@ export class SeatSessions {
         const continuation = seat.continuation !== undefined && input.userPrompt.startsWith(seat.original)
           ? seat.continuation + input.userPrompt.slice(seat.original.length)
           : input.userPrompt;
+        if (warm && continuation !== input.userPrompt) seat.recordPrompt?.(continuation);
         const result = await run(warm ? {
           ...input,
           userPrompt: continuation,
@@ -165,7 +167,10 @@ export class SeatSessions {
       } catch (error) {
         this.drop(key);
         // Never replay streamed output or observable tool calls.
-        if (warm && error instanceof SessionLost && !emitted && !input.signal.aborted) return await run(input);
+        if (warm && error instanceof SessionLost && !emitted && !input.signal.aborted) {
+          seat.recordPrompt?.(input.userPrompt);
+          return await run(input);
+        }
         throw error;
       } finally {
         if (this.entries.get(key) === entry) {
