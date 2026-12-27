@@ -1,3 +1,4 @@
+import { searchDeepSeek } from "./deepseek.ts";
 import type { SearchResultItem, SearchSettings } from "../types.ts";
 import { searchDuckDuckGo } from "./ddg.ts";
 
@@ -124,6 +125,8 @@ export async function runWebSearch(
   if (!q) return { backendUsed: settings.backend, results: [] };
 
   switch (settings.backend) {
+    case "deepseek":
+      return { backendUsed: "deepseek", results: await searchDeepSeek(q, settings, maxResults, signal) };
     case "tavily":
       if (settings.tavilyApiKey.trim()) {
         return {

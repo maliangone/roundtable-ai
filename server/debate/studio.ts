@@ -172,7 +172,8 @@ export async function withWorker(
   candidates: { provider: ProviderRecord; model: string; effort?: ModelRunInput["reasoningEffort"] }[], jobs?: JobCache, registry?: Registry, archive?: Map<string, string>, allowMarkdown = false
 ) {
   const allowsWeb = (mode: ModelRunInput["searchMode"]) => mode === "auto" || mode === "native";
-  const searchers = allowsWeb(seat.searchMode) ? candidates.filter(c => allowsWeb(c.provider.searchMode)) : [];
+  const searchers = allowsWeb(seat.searchMode) ? candidates.filter(c => allowsWeb(c.provider.searchMode) &&
+    (c.provider.presetId !== "deepseek" || c.model === "deepseek-flash")) : [];
   const marker = "HELPER:";
   let pending = "";
   let streaming = false;
@@ -251,7 +252,7 @@ export async function withWorker(
     seat.signal.throwIfAborted();
     if (!task || task.length > 1200 || (registry && registry.remaining <= 0)) break;
     const id = crypto.randomUUID();
-    const name = provider.protocol.replace("-cli", "") + "_" + job;
+    const name = (provider.presetId === "deepseek" ? "deepseek" : provider.protocol.replace("-cli", "")) + "_" + job;
     const input = [model, effort].filter(Boolean).join(" · ");
     const startedAt = Date.now();
     seat.onEvent({ type: "tool_start", id, name, input, isNative: false });

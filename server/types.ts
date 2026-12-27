@@ -14,7 +14,7 @@ export type DebateLanguage = "zh" | "en";
 
 export type SearchMode = "auto" | "native" | "local" | "off";
 
-export type SearchBackend = "ddg" | "tavily" | "brave" | "exa" | "searxng";
+export type SearchBackend = "deepseek" | "ddg" | "tavily" | "brave" | "exa" | "searxng";
 
 export type ReasoningEffort =
   | "low"
@@ -105,6 +105,7 @@ export interface PresetDefinition {
 }
 
 export interface SearchSettings {
+  deepseekProviderId?: string;
   backend: SearchBackend;
   tavilyApiKey: string;
   braveApiKey: string;
@@ -125,6 +126,7 @@ export interface SanitizedAppSettings {
   helpers?: AppSettings["helpers"];
   search: {
     backend: SearchBackend;
+    deepseekProviderId?: string;
     hasTavilyKey: boolean;
     tavilyKeyPreview: string;
     hasBraveKey: boolean;
@@ -436,6 +438,7 @@ export function sanitizeSettings(s: AppSettings): SanitizedAppSettings {
   return {
     search: {
       backend: s.search.backend,
+      deepseekProviderId: s.search.deepseekProviderId,
       hasTavilyKey: Boolean(s.search.tavilyApiKey.trim()),
       tavilyKeyPreview: maskSecret(s.search.tavilyApiKey),
       hasBraveKey: Boolean(s.search.braveApiKey.trim()),

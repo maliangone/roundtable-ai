@@ -1,6 +1,6 @@
 import { Brand } from "./Identity.tsx";
 import { useState } from "react";
-import { helpers, type HelperSettings } from "../../shared/helpers.ts";
+import { helperOptions, helpers, type HelperSettings } from "../../shared/helpers.ts";
 import { api, type Provider, type ReasoningEffort } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
 import { formatReasoningLabel, getReasoningOptionsFor } from "../reasoning.ts";
@@ -12,7 +12,7 @@ export function HelperPanel({ providers, value, refresh }: Props) {
   const [draft, setDraft] = useState<HelperSettings>(value ?? { selection: "off", profiles: [] });
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
-  const available = helpers(providers, "auto");
+  const available = helperOptions(providers);
   const rows = helpers(providers, draft.selection);
   function edit(next: HelperSettings) {
     setMessage("");
@@ -41,13 +41,13 @@ export function HelperPanel({ providers, value, refresh }: Props) {
       </select>
     </div>
     <p className="leading-relaxed text-stone-600">{tr(
-      "所有席位可委派搜索、计算或独立复核。自动模式按 Codex → Claude Code → Agy 尝试，失败会将子任务转交下一家，可能额外计费。固定选择只发给一家。",
-      "All seats can delegate search, calculation and review. Auto tries Codex → Claude Code → Agy, sharing the task with the next provider on failure. Extra charges may apply. Pin one to prevent fallback."
+      "所有席位可委派搜索、计算或独立复核。自动模式按 Codex → Claude Code → Agy 尝试，失败会将子任务转交下一家，可能额外计费。固定选择只发给一家。手动选 DeepSeek 时使用 API 余额，搜索请选 deepseek-flash。",
+      "All seats can delegate search, calculation and review. Auto tries Codex → Claude Code → Agy, sharing the task with the next provider on failure. Extra charges may apply. Pin one to prevent fallback. DeepSeek uses API credit. Choose deepseek-flash for search."
     )}</p>
-    {draft.selection !== "off" && !rows.length && <p>{tr("请安装、登录并启用至少一个 CLI。", "Sign in and enable a supported CLI.")}</p>}
+    {draft.selection !== "off" && !rows.length && <p>{tr("请启用可用的 CLI 或手动选择 DeepSeek。", "Enable a CLI or select DeepSeek manually.")}</p>}
     {rows.map(p => {
       const profile = draft.profiles.find(x => x.providerId === p.id);
-      const model = profile?.model || p.defaultModel;
+      const model = profile?.model || (p.presetId === "deepseek" ? "deepseek-flash" : p.defaultModel);
       const levels = getReasoningOptionsFor(p, model).levels;
       const update = (model: string, effort?: ReasoningEffort) => edit({
         ...draft, profiles: [...draft.profiles.filter(x => x.providerId !== p.id), { providerId: p.id, model, effort }],

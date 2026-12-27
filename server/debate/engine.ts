@@ -1,3 +1,4 @@
+import { roundSearch } from "../search/deepseek.ts";
 import { priorNotes } from "./files.ts";
 import { CHAT, seatLimit } from "../../shared/chat.ts";
 import { chatEffort, nextSpeaker, routing } from "./chat.ts";
@@ -1139,7 +1140,7 @@ export class DebateManager {
       const profiles = this.settingsLookup().helpers?.profiles;
       const candidates = pool.map(provider => {
         const profile = profiles?.find(p => p.providerId === provider.id);
-        const model = (pinned && debate.studio?.workerModel) || profile?.model || provider.defaultModel;
+        const model = (pinned && debate.studio?.workerModel) || profile?.model || (provider.presetId === "deepseek" ? "deepseek-flash" : provider.defaultModel);
         const levels = (provider.extra.modelReasoningLevels as Record<string, unknown> | undefined)?.[model];
         const effort = Array.isArray(levels) && !levels.includes(profile?.effort) ? undefined : profile?.effort;
         return { provider, model, effort };
@@ -1315,7 +1316,7 @@ export class DebateManager {
     };
 
     try {
-      const searchSettings = this.settingsLookup().search;
+      const searchSettings = roundSearch(this.settingsLookup().search, state.jobs);
       const call = this.callFor(debate, roundNumber, turn.id);
       const focus = debate.studio?.host && !existingTurn ? agenda(debate.id, debate.studio.quick ? roundNumber : roundNumber - 1, turn.id, !!debate.studio.quick) : null;
       if (focus) prompts.userPrompt += (debate.language === "en" ? "\n\nChair questions: " : "\n\n主持人追问：") + focus;

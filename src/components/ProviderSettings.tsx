@@ -1,3 +1,4 @@
+import { deepSeekAccount } from "../../shared/deepseek.ts";
 import { DiscussionSettings } from "./DiscussionSettings.tsx";
 import { Brand } from "./Identity.tsx";
 import { HelperPanel } from "./HelperSettings.tsx";
@@ -71,6 +72,10 @@ export function ProviderSettings({
 
   // Search settings state
   const [searchBackend, setSearchBackend] = useState<SearchBackend>(settings?.search.backend ?? "ddg");
+  const accounts = providers.filter(deepSeekAccount);
+  const [account, setAccount] = useState(settings?.search.deepseekProviderId ?? "");
+  const selectedAccount = account || (accounts.length === 1 ? accounts[0].id : "");
+  const accountValid = accounts.some(p => p.id === selectedAccount);
   const [tavilyKey, setTavilyKey] = useState("");
   const [braveKey, setBraveKey] = useState("");
   const [exaKey, setExaKey] = useState("");
@@ -248,6 +253,7 @@ export function ProviderSettings({
       await api.updateSettings({
         search: {
           backend: searchBackend,
+          ...(searchBackend === "deepseek" ? { deepseekProviderId: selectedAccount } : {}),
           ...(tavilyKey.trim() ? { tavilyApiKey: tavilyKey.trim() } : {}),
           ...(braveKey.trim() ? { braveApiKey: braveKey.trim() } : {}),
           ...(exaKey.trim() ? { exaApiKey: exaKey.trim() } : {}),
@@ -258,7 +264,9 @@ export function ProviderSettings({
       setTavilyKey("");
       setBraveKey("");
       setExaKey("");
-      setMsg("已保存联网搜索配置");
+      setMsg(tr("已保存联网搜索配置", "Search settings saved"));
+    } catch (e) {
+      setMsg(String(e));
     } finally {
       setSavingSearch(false);
     }
@@ -620,6 +628,10 @@ export function ProviderSettings({
                       {tr("取消", "Cancel")}
                     </button>
                   </div>
+                  {selectedPreset.id === "deepseek" && <p className="text-xs leading-relaxed text-stone-600">
+                    {tr("官方 deepseek-flash 在自动模式下按需搜索和阅读链接，返回内容按模型 Token 计费。其他模型请选择自动或本地搜索。",
+                      "On the official endpoint, deepseek-flash can search and read links in Auto. Results count toward token usage. Use Auto or Local for other models.")}
+                  </p>}
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>
                       <label className="mb-1 block text-xs text-stone-600">{tr("显示名称", "Display Name")}</label>
@@ -683,8 +695,7 @@ export function ProviderSettings({
                         <ModelCombobox
                           value={formModel}
                           options={
-                            providers.find((x) => x.id === editingProviderId)?.models ??
-                            selectedPreset.models
+                            Array.from(new Set([...(providers.find((x) => x.id === editingProviderId)?.models ?? []), ...selectedPreset.models]))
                           }
                           defaultValue={
                             providers.find((x) => x.id === editingProviderId)?.defaultModel
@@ -700,13 +711,13 @@ export function ProviderSettings({
                           defaultValue={selectedPreset.defaultModel}
                           allowCustom
                           onChange={setFormModel}
-                          placeholder={tr("例如 deepseek-chat", "e.g. deepseek-chat")}
+                          placeholder={tr("例如 deepseek-flash", "e.g. deepseek-flash")}
                         />
                       ) : (
                         <input
                           value={formModel}
                           onChange={(e) => setFormModel(e.target.value)}
-                          placeholder={tr("例如 deepseek-chat", "e.g. deepseek-chat")}
+                          placeholder={tr("例如 deepseek-flash", "e.g. deepseek-flash")}
                           className="w-full rounded-lg border border-stone-200 bg-white px-3 py-1.5 font-mono text-xs"
                         />
                       )}
@@ -734,7 +745,7 @@ export function ProviderSettings({
                         className="w-full rounded-lg border border-stone-200 bg-white px-3 py-1.5 text-xs"
                       >
                         <option value="">{tr("模型默认", "Model default")}</option>
-                        {(["low", "medium", "high", "xhigh", "max"] as ReasoningEffort[]).map((lvl) => (
+                        {((selectedPreset.id === "deepseek" ? ["low", "high", "max"] : ["low", "medium", "high", "xhigh", "max"]) as ReasoningEffort[]).map((lvl) => (
                           <option key={lvl} value={lvl}>
                             {formatReasoningLabel(lvl, locale)}
                           </option>
@@ -894,8 +905,8 @@ export function ProviderSettings({
             <div className="space-y-4">
               <p className="text-xs text-stone-600">
                 {tr(
-                  "支持原生联网的模型（Claude Code、Codex、Antigravity CLI、OpenAI Responses、Anthropic、Gemini）会优先使用官方原生联网；不支持原生联网的模型会自动回退到这里配置的本地搜索引擎。",
-                  "Models with native web search (Claude Code, Codex, Antigravity CLI, OpenAI Responses, Anthropic, Gemini) use native search first. Other models fall back to the local search engine below."
+                  "支持原生联网的模型（Claude Code、Codex、Antigravity CLI、OpenAI Responses、Anthropic、Gemini、DeepSeek Flash）会优先使用官方原生联网；不支持原生联网的模型会自动回退到这里配置的本地搜索引擎。",
+                  "Models with native web search (Claude Code, Codex, Antigravity CLI, OpenAI Responses, Anthropic, Gemini, DeepSeek Flash) use native search first. Other models fall back to the local search engine below."
                 )}
               </p>
 
@@ -910,6 +921,7 @@ export function ProviderSettings({
                     className="w-full rounded-lg border border-stone-200 bg-white px-3 py-2 text-sm"
                   >
                     <option value="ddg">{tr("DuckDuckGo（免 Key，开箱即用）", "DuckDuckGo (no API key)")}</option>
+                    <option value="deepseek">DeepSeek Search</option>
                     <option value="tavily">{tr("Tavily（推荐，质量高）", "Tavily (recommended)")}</option>
                     <option value="brave">Brave Search</option>
                     <option value="exa">Exa AI Search</option>
@@ -917,6 +929,18 @@ export function ProviderSettings({
                   </select>
                 </div>
 
+                {searchBackend === "deepseek" && <div className="space-y-1 text-xs">
+                  <label>{tr("复用 DeepSeek API 账户", "Use DeepSeek API account")}
+                    <select value={accountValid ? selectedAccount : ""} onChange={e => setAccount(e.target.value)}
+                      className="mt-1 block w-full rounded-lg border border-stone-200 bg-white p-2">
+                      <option value="" disabled>{tr("请选择已启用的官方账户", "Select an enabled official account")}</option>
+                      {accounts.map(p => <option key={p.id} value={p.id}>{p.name} · {p.keyPreview}</option>)}
+                    </select>
+                  </label>
+                  {!accounts.length && <button className="underline" onClick={() => setTab("api")}>{tr("先在 API 页添加 DeepSeek", "Add DeepSeek in API first")}</button>}
+                  <p>{tr("本地工具会把搜索词发给 DeepSeek。每千次有结果的成功请求 ¥5，测试也会计费。请先保存再测试。",
+                    "Local tools send queries to DeepSeek. CNY 5 per 1,000 successful nonempty searches, including tests. Save before testing.")}</p>
+                </div>}
                 {searchBackend === "tavily" && (
                   <div>
                     <label className="mb-1 block text-xs font-medium text-stone-700">
@@ -987,7 +1011,7 @@ export function ProviderSettings({
               <div className="flex justify-end">
                 <button
                   onClick={handleSaveSearch}
-                  disabled={savingSearch}
+                  disabled={savingSearch || (searchBackend === "deepseek" && !accountValid)}
                   className="inline-flex w-full sm:w-auto items-center justify-center gap-1.5 rounded-lg bg-stone-900 px-4 py-2 text-xs font-medium text-white hover:bg-stone-800 cursor-pointer"
                 >
                   {savingSearch && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
@@ -1008,7 +1032,7 @@ export function ProviderSettings({
                   />
                   <button
                     onClick={handleTestSearch}
-                    disabled={searchTesting}
+                    disabled={searchTesting || searchBackend !== settings?.search.backend || (searchBackend === "deepseek" && (!accountValid || selectedAccount !== settings?.search.deepseekProviderId))}
                     className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-100 cursor-pointer"
                   >
                     {searchTesting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}

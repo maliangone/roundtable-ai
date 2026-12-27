@@ -86,6 +86,7 @@ export function getReasoningOptionsFor(
         : PROTOCOL_DEFAULT_LEVELS[provider.protocol] ?? [];
   }
 
+  if (provider.presetId === "deepseek" && model === "deepseek-flash") levels = ["low", "high", "max"];
   const cliDefaultLevel = asValidLevel(extra.defaultReasoningEffort);
   const rawUserDefault = asValidLevel(extra.userDefaultReasoningEffort);
   const userDefaultLevel =

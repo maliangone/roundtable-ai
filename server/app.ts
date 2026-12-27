@@ -1,3 +1,4 @@
+import { deepSeekAccount } from "../shared/deepseek.ts";
 import { listProjectFiles, readProjectFile } from "./debate/files.ts";
 import { DEFAULT_LIMIT, GROUP_LIMIT, groupNamePattern, type GroupBook } from "../shared/groups.ts";
 import { leaders, scoreTable, type ChairCall } from "../shared/credits.ts";
@@ -109,7 +110,8 @@ const updateSettingsSchema = z.object({
   }).optional(),
   search: z
     .object({
-      backend: z.enum(["ddg", "tavily", "brave", "exa", "searxng"]).optional(),
+      deepseekProviderId: z.string().trim().min(1).max(128).optional(),
+      backend: z.enum(["deepseek", "ddg", "tavily", "brave", "exa", "searxng"]).optional(),
       tavilyApiKey: z.string().optional(),
       braveApiKey: z.string().optional(),
       exaApiKey: z.string().optional(),
@@ -522,9 +524,15 @@ export function createApp(opts?: {
     }
     const current = getSettings();
     const d = parsed.data;
+    if (d.search?.backend === "deepseek" || d.search?.deepseekProviderId) {
+      const id = d.search.deepseekProviderId ?? current.search.deepseekProviderId;
+      const account = id && getProviderById(id);
+      if (!account || !deepSeekAccount(account)) return c.json({ error: "请选择已启用并配置密钥的 DeepSeek 官方账户" }, 400);
+    }
     const next = {
       search: {
         backend: (d.search?.backend as SearchBackend | undefined) ?? current.search.backend,
+        deepseekProviderId: d.search?.deepseekProviderId ?? current.search.deepseekProviderId,
         tavilyApiKey:
           d.search?.tavilyApiKey !== undefined && d.search.tavilyApiKey !== ""
             ? d.search.tavilyApiKey

@@ -1,3 +1,5 @@
+import { deepSeekFlash, officialDeepSeek } from "../../../shared/deepseek.ts";
+import { deepSeekEvents } from "./deepseek.ts";
 import { CHAT } from "../../../shared/chat.ts";
 import type { ModelRunInput, ModelRunResult, ReasoningEffort } from "../../types.ts";
 import { executeLocalTool, OPENAI_CHAT_TOOLS } from "../../search/index.ts";
@@ -18,6 +20,7 @@ interface ChatMessage {
     function: { name: string; arguments: string };
   }>;
   tool_call_id?: string;
+  reasoning_content?: string;
 }
 
 const MAX_TOOL_ROUNDS = 5;
@@ -28,7 +31,13 @@ function mapChatReasoningEffort(effort: ReasoningEffort): "low" | "medium" | "hi
 }
 
 export async function runOpenAIChat(input: ModelRunInput): Promise<ModelRunResult> {
-  const endpoint = resolveOpenAIEndpoint(input.provider.baseUrl, "/chat/completions");
+  const deepSeek = officialDeepSeek(input.provider);
+  const flash = deepSeek && input.model === deepSeekFlash;
+  const native = flash && (input.searchMode === "auto" || input.searchMode === "native");
+  if (deepSeek && !flash && input.searchMode === "native") {
+    throw new Error("DeepSeek 原生搜索请使用 deepseek-flash 或切换到自动模式");
+  }
+  const endpoint = deepSeek ? "https://api.deepseek.com/chat/completions" : resolveOpenAIEndpoint(input.provider.baseUrl, "/chat/completions");
   const { signal, cleanup } = createCombinedSignal(input.signal);
   const collector = createCollector(input.onEvent);
 
@@ -38,10 +47,11 @@ export async function runOpenAIChat(input: ModelRunInput): Promise<ModelRunResul
   }
   messages.push({ role: "user", content: input.userPrompt });
 
-  let useTools = input.searchMode === "auto" || input.searchMode === "local";
+  const handleNative = deepSeekEvents(collector);
+  let useTools = !native && (input.searchMode === "auto" || input.searchMode === "local");
   let useReasoning = Boolean(input.reasoningEffort);
   let useStreamOptions = true;
-  if (input.searchMode === "native") {
+  if (input.searchMode === "native" && !native) {
     collector.emit({
       type: "notice",
       message: "Chat Completions 接口不支持官方原生联网搜索，未注入本地搜索工具。",
@@ -71,9 +81,14 @@ export async function runOpenAIChat(input: ModelRunInput): Promise<ModelRunResul
         body.stream_options = { include_usage: true };
       }
       if (useReasoning && input.reasoningEffort) {
-        body.reasoning_effort = mapChatReasoningEffort(input.reasoningEffort);
+        body.reasoning_effort = deepSeek
+          ? (input.reasoningEffort === "low" ? "low" : ["max", "xhigh", "ultra"].includes(input.reasoningEffort) ? "max" : "high")
+          : mapChatReasoningEffort(input.reasoningEffort);
       }
-      if (useTools && step < limit) {
+      if (flash && input.quickReply && !input.reasoningEffort) body.thinking = { type: "disabled" };
+      if (native) {
+        body.tools = [{ type: "deepseek_web_search" }, { type: "deepseek_read_url" }];
+      } else if (useTools && step < limit) {
         body.tools = OPENAI_CHAT_TOOLS;
         body.tool_choice = "auto";
       }
@@ -117,6 +132,8 @@ export async function runOpenAIChat(input: ModelRunInput): Promise<ModelRunResul
       if (!res.body) throw new Error("响应体为空");
 
       let assistantText = "";
+      // Required on DeepSeek client-tool continuations, never emitted or saved.
+      let toolContext = "";
       let finishReason = "";
       let sawDone = false;
       let stepUsage: Record<string, unknown> | null = null;
@@ -145,8 +162,10 @@ export async function runOpenAIChat(input: ModelRunInput): Promise<ModelRunResul
         if (typeof firstChoice?.finish_reason === "string" && firstChoice.finish_reason) {
           finishReason = firstChoice.finish_reason;
         }
+        if (native && firstChoice) handleNative(firstChoice);
         const delta = firstChoice?.delta as Record<string, unknown> | undefined;
         if (!delta) return;
+        if (deepSeek && useTools && typeof delta.reasoning_content === "string") toolContext += delta.reasoning_content;
 
         if (typeof delta.content === "string" && delta.content.length > 0) {
           assistantText += delta.content;
@@ -233,6 +252,7 @@ export async function runOpenAIChat(input: ModelRunInput): Promise<ModelRunResul
       messages.push({
         role: "assistant",
         content: assistantText || null,
+        ...(deepSeek ? { reasoning_content: toolContext } : {}),
         tool_calls: pendingCalls.map((c) => ({
           id: c.id,
           type: "function",
@@ -287,7 +307,7 @@ export async function runOpenAIChat(input: ModelRunInput): Promise<ModelRunResul
       throw new Error("模型未返回有效文本内容");
     }
 
-    for (const c of extractUrlsFromText(collector.getText(), "local")) {
+    for (const c of extractUrlsFromText(collector.getText(), native ? "native" : "local")) {
       collector.addCitation(c);
     }
     return collector.result();

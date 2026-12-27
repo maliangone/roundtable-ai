@@ -228,5 +228,30 @@ with sync_playwright() as playwright:
     with page.expect_download() as note:
         page.get_by_text("下载 .md").click()
     assert note.value.path().read_text() == "# Evidence"
+    # The search backend references a saved official provider. A gateway
+    # using the same preset must never be a candidate for key reuse.
+    preset = dict(id="deepseek", name="DeepSeek", shortName="DeepSeek", protocol="openai-chat",
+                  baseUrl="https://api.deepseek.com/v1", supportsNativeSearch=True,
+                  defaultModel="deepseek-flash", models=["deepseek-flash", "deepseek-v4-pro"])
+    fixtures["presets"]["presets"] = [preset]
+    account = dict(preset, id="ds", kind="api", presetId="deepseek", hasKey=True,
+                   enabled=True, extra={}, searchMode="auto", keyPreview="mock")
+    providers.extend([account, dict(account, id="proxy", baseUrl="https://example.org")])
+    page.reload()
+    page.evaluate("releaseGroups()")
+    page.get_by_text("讨论默认值", exact=True).click()
+    expect(dialog.get_by_label("小兵选择").locator("option[value=ds]")).to_have_count(1)
+    expect(dialog.get_by_label("小兵选择").locator("option[value=proxy]")).to_have_count(0)
+    dialog.get_by_role("button", name="API", exact=True).click()
+    dialog.get_by_role("button", name="DeepSeek 原生联网").click()
+    expect(dialog.get_by_text("官方 deepseek-flash", exact=False)).to_be_visible()
+    dialog.get_by_role("button", name="联网搜索", exact=True).click()
+    dialog.locator("select").first.select_option("deepseek")
+    expect(dialog.get_by_label("复用 DeepSeek API 账户")).to_have_value("ds")
+    expect(dialog.get_by_text("测试搜索", exact=True)).to_be_disabled()
+    dialog.get_by_text("保存搜索配置", exact=True).click()
+    expect(dialog.get_by_text("测试搜索", exact=True)).to_be_enabled()
+    assert fixtures["settings"]["settings"]["search"]["deepseekProviderId"] == "ds"
+    assert dialog.evaluate("el => el.scrollWidth <= el.clientWidth")
     browser.close()
     print("Discussion group browser checks passed")

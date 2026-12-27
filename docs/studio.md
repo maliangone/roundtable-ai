@@ -43,6 +43,14 @@
 - 最佳辩手按有效发言平均分取整后比较，同分并列，所有席位必须有可比评分。开启主持时要求所有成功发言均有评分，只有互评时不要求末轮。缺评时暂不选出。结果可在观点图下方及 Markdown 导出中查看。
 - 统一尺度仍有判断偏差，尤其当评委看到压缩内容时。分数衡量本场贡献，不能证明观点正确。评分不参与共识判定，也不传给下一轮。
 
+## DeepSeek 联网
+
+1. 「设置 → API → DeepSeek」保存官方 API Key，使用 `deepseek-flash`，服务商和讨论的联网选项都选自动。已有配置需检查模型名。官方 Chat Completions 会收到 `deepseek_web_search` 和 `deepseek_read_url`，由模型决定是否搜索、阅读链接。工具结果按模型 Token 计费。关闭联网时不发送工具。其他 DeepSeek 模型在自动模式下走本地工具，指定仅原生时提示切换模型。
+2. 可选「设置 → 联网搜索 → DeepSeek Search」，选择已启用的官方账户并保存。独立搜索把查询发给 DeepSeek，结果非空的成功请求每千次 ¥5，测试也按此计费。相同账户、同轮、相同搜索词和条数复用结果。各服务商在服务器内部自行执行的原生搜索无法跨席去重。已记录的来源随讨论保存，开启项目记忆后可在 Markdown 文件中查看。
+3. 可在「设置 → 讨论 → 共享小兵」手动指定 DeepSeek，模型用 `deepseek-flash`。此时委派任务会使用该账户的 API 余额。自动选择仍只尝试 CLI。独立搜索与小兵无需同时开启。
+
+参考 [联网工具](https://api-docs.deepseek.com/zh-cn/guides/web_tools/)、[Search API](https://api-docs.deepseek.com/zh-cn/guides/search/) 和 [最新价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)。
+
 ## 共享小兵
 
 在「设置 → 讨论」开启「共享小兵」，分别选择模型和支持的思考深度。新讨论可覆盖选择。默认关闭。自动模式按 Codex → Claude Code → Agy 尝试启用的本机订阅，失败或空答时可能将同一任务转交另一家并额外计费。固定选择只用一家。需要本机 CLI 已安装、已登录且有对应模型权限。

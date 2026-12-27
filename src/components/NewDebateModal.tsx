@@ -1,7 +1,7 @@
 import { DiscussionOptions, optionsFrom, type Options } from "./DiscussionSettings.tsx";
 import { DiscussionGroups, useDiscussionGroups } from "./DiscussionGroups.tsx";
 import { Brand, Avatar } from "./Identity.tsx";
-import { helpers } from "../../shared/helpers.ts";
+import { helperOptions } from "../../shared/helpers.ts";
 import { useEffect, useState } from "react";
 import {
   ChevronDown,
@@ -132,7 +132,7 @@ export function NewDebateComposer({
   const [newProjName, setNewProjName] = useState("");
   const [workerOverride, setWorkerOverride] = useState("");
   const [audit, setAudit] = useState(false);
-  const available = helpers(providers, "auto");
+  const available = helperOptions(providers);
   const [selected, setSelected] = useState<SelectedSlot[]>(
     initialDraft?.participants?.map((p, i) => ({
       key: `${p.providerId}-draft-${i}`,

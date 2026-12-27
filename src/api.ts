@@ -12,7 +12,7 @@ export type ProviderProtocol =
   | "gemini";
 export type SearchMode = "auto" | "native" | "local" | "off";
 export type DebateLanguage = "zh" | "en";
-export type SearchBackend = "ddg" | "tavily" | "brave" | "exa" | "searxng";
+export type SearchBackend = "deepseek" | "ddg" | "tavily" | "brave" | "exa" | "searxng";
 export type ReasoningEffort = "low" | "medium" | "high" | "xhigh" | "max" | "ultra" | "persistent";
 export type DebateStatus = "running" | "waiting_user" | "consensus" | "deadlock" | "error" | "cancelled";
 export type RoundType = "opening" | "debate" | "human" | "synthesis" | "chair_chat";
@@ -82,6 +82,7 @@ export interface AppSettings {
   helpers?: import("../shared/helpers.ts").HelperSettings;
   search: {
     backend: SearchBackend;
+    deepseekProviderId?: string;
     hasTavilyKey: boolean;
     tavilyKeyPreview: string;
     hasBraveKey: boolean;
