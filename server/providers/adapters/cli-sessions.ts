@@ -96,7 +96,7 @@ export class SeatSessions {
   private entries = new Map<string, Entry>();
   private tails = new Map<string, Promise<void>>();
 
-  constructor(private idleMs = 600_000, private capacity = 3) {}
+  constructor(private idleMs = 600_000, private capacity = 10) {}
 
   private drop(key: string) {
     const entry = this.entries.get(key);
@@ -169,7 +169,16 @@ export class SeatSessions {
         // Never replay streamed output or observable tool calls.
         if (warm && error instanceof SessionLost && !emitted && !input.signal.aborted) {
           seat.recordPrompt?.(input.userPrompt);
-          return await run(input);
+          entry = { debate: seat.debateId, config, turn: seat.turnId };
+          this.entries.set(key, entry);
+          try {
+            const result = await run(input, entry);
+            if (!entry.stream && !entry.threadId) this.drop(key);
+            return result;
+          } catch (retryError) {
+            this.drop(key);
+            throw retryError;
+          }
         }
         throw error;
       } finally {

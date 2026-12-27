@@ -128,15 +128,10 @@ export function NewDebateComposer({
   function edit(patch: Partial<Options>) {
     setOverrides(prev => ({ ...prev, ...patch }));
   }
-  const options = { ...optionsFrom(settings), ...overrides };
-  const { quick, scoring, useSeatEffort, maxRounds, anonymousMode, maskIdentities, searchMode, useProjectMemory } = options;
-  const host = options.host === "auto" ? quick : options.host === "on";
-  const autoLow = quick && !useSeatEffort;
   const [creatingProj, setCreatingProj] = useState(false);
   const [newProjName, setNewProjName] = useState("");
   const [workerOverride, setWorkerOverride] = useState("");
   const [audit, setAudit] = useState(false);
-  const workerId = workerOverride || settings?.helpers?.selection || "off";
   const available = helpers(providers, "auto");
   const [selected, setSelected] = useState<SelectedSlot[]>(
     initialDraft?.participants?.map((p, i) => ({
@@ -161,6 +156,30 @@ export function NewDebateComposer({
   );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const groups = useDiscussionGroups(projectId, !!initialDraft, setTopic, g => {
+    setSelected(g.participants.map((slot, i) => ({ ...slot, key: g.id + "-" + i })));
+    setCustomSynthKey(g.synthesizer ? g.synthesizer.providerId + "::" + g.synthesizer.model : "");
+    setCustomSynthEffort(g.synthesizer?.reasoningEffort ?? "");
+    setOverrides(prev => prev.useProjectMemory === undefined ? {} : { useProjectMemory: prev.useProjectMemory });
+    setWorkerOverride("");
+    setShowRoles(g.participants.some(p => !!p.roleHint));
+    setEditing(false);
+    setError(null);
+  });
+  const g = groups.current;
+  const defaults = optionsFrom(settings);
+  const groupOptions: Partial<Options> = g ? {
+    quick: g.quick, useSeatEffort: !!g.useSeatEffort, scoring: g.scoring, maxRounds: g.maxRounds,
+    anonymousMode: g.anonymousMode, maskIdentities: g.maskIdentities, searchMode: g.searchMode,
+    // A saved chair flag only describes the mode in which the group was saved.
+    host: overrides.quick !== undefined && overrides.quick !== g.quick ? defaults.host : g.host ? "on" : "off",
+  } : {};
+  const options = { ...defaults, ...groupOptions, ...overrides };
+  const { quick, scoring, useSeatEffort, maxRounds, anonymousMode, maskIdentities, searchMode, useProjectMemory } = options;
+  const host = options.host === "auto" ? quick : options.host === "on";
+  const autoLow = quick && !useSeatEffort;
+  const workerId = workerOverride || g?.workerId || settings?.helpers?.selection || "off";
 
   useEffect(() => {
     if (!initialDraft) return;
@@ -320,24 +339,12 @@ export function NewDebateComposer({
   const [editing, setEditing] = useState(false);
   const judge = allModelOptions.find(o => o.key === customSynthKey);
   const setup = {
-    quick, useSeatEffort, host, scoring, workerId, maxRounds, anonymousMode, maskIdentities, searchMode,
+    quick, useSeatEffort, host, scoring: scoring && (!quick || host), workerId, maxRounds, anonymousMode, maskIdentities, searchMode,
     participants: selected.map(({ providerId, model, roleHint, reasoningEffort }) => ({
       providerId, model: model.trim(), roleHint: roleHint?.trim() || undefined, reasoningEffort,
     })),
     synthesizer: judge ? { providerId: judge.providerId, model: judge.model, reasoningEffort: customSynthEffort || undefined } : null,
   };
-  const groups = useDiscussionGroups(projectId, !!initialDraft, setTopic, g => {
-    setSelected(g.participants.map((slot, i) => ({ ...slot, key: g.id + "-" + i })));
-    setCustomSynthKey(g.synthesizer ? g.synthesizer.providerId + "::" + g.synthesizer.model : "");
-    setCustomSynthEffort(g.synthesizer?.reasoningEffort ?? "");
-    edit({ quick: g.quick, useSeatEffort: !!g.useSeatEffort, host: g.host ? "on" : "off",
-      scoring: g.scoring, maxRounds: g.maxRounds, anonymousMode: g.anonymousMode,
-      maskIdentities: g.maskIdentities, searchMode: g.searchMode });
-    setWorkerOverride(g.workerId);
-    setShowRoles(g.participants.some(p => !!p.roleHint));
-    setEditing(false);
-    setError(null);
-  });
   const invalid = selected.length < 2 || selected.some(s => !s.model.trim())
     ? tr("请先选好至少两个席位的模型。", "Choose models for at least two seats.")
     : selected.some(s => !enabledProviders.some(p => p.id === s.providerId))
@@ -360,7 +367,7 @@ export function NewDebateComposer({
         topic: topic.trim(),
         context: context.trim() || undefined,
         maxRounds,
-        studio: { maskIdentities, quick, useSeatEffort, host, scoring: scoring && (!quick || host), workerId, audit },
+        studio: { maskIdentities, quick, useSeatEffort, host, scoring: setup.scoring, workerId, audit },
         anonymousMode: maskIdentities || anonymousMode,
         searchMode,
         projectId: projectId || null,
@@ -779,6 +786,7 @@ export function NewDebateComposer({
                 <label><input type="checkbox" checked={audit} onChange={e => setAudit(e.target.checked)} /> {tr("上下文审计 · 本地明文保存提示词和工具回复，删除讨论时清除", "Audit context · save prompts and helper replies locally in plaintext until debate deletion")}</label>
             </details>
           </div>}
+          </div>
           <div className="flex items-center justify-between gap-2 text-xs text-stone-600">
             <button type="button" className="inline-flex cursor-pointer items-center gap-1 py-1" aria-expanded={showContext}
               onClick={() => setShowContext(v => !v)}>
@@ -825,7 +833,6 @@ export function NewDebateComposer({
               </div>
             </div>
           )}
-          </div>
 
           {error && (
             <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">

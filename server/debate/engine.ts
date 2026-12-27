@@ -1231,12 +1231,14 @@ export class DebateManager {
           liveBuffer.rawContent = rawContent;
           const marker = "```stance";
           const start = liveBuffer.content.length;
-          if (rawContent.startsWith(marker, start)) return;
-          const index = rawContent.indexOf(marker, start);
+          const pending = rawContent.slice(start);
+          const offset = pending.search(/```stance/i);
+          if (offset === 0) return;
+          const index = offset < 0 ? -1 : start + offset;
           let end = index < 0 ? rawContent.length : index;
           if (index < 0) {
             for (let n = Math.min(marker.length - 1, end - start); n > 0; n--) {
-              if (rawContent.endsWith(marker.slice(0, n))) { end -= n; break; }
+              if (pending.slice(-n).toLowerCase() === marker.slice(0, n)) { end -= n; break; }
             }
           }
           const delta = rawContent.slice(start, end);

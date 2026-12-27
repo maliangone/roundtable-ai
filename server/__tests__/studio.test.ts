@@ -441,7 +441,7 @@ test("scored standard replies stream and persist past 800 characters without sta
     calls.push(input);
     const debate = input.systemPrompt.includes("Cross-Examination");
     const parts = [body.slice(0, 700), body.slice(700)];
-    if (debate) parts.push("\n``", "`stan", 'ce\n{"status":"agree","disagreements":[]}\n```');
+    if (debate) parts.push("\n``", "`StA", 'nCe\n{"status":"agree","disagreements":[]}\n```');
     for (const text of parts) input.onEvent({ type: "delta", text });
     return answer(parts.join(""));
   });
@@ -488,7 +488,7 @@ test("resumed standard CLI seats receive parallel peers and new guidance, cold c
     }
     m.interjectAndContinue(id, "new-guidance");
     await m.waitForCompletion(id);
-    expect(requests[4].userPrompt).toContain("new-guidance");
+    expect(requests[4].userPrompt).toContain("Human moderator: new-guidance");
     expect(requests[4].userPrompt).not.toContain("stable-background");
     pool.clear();
     m.interjectAndContinue(id, "another-guidance");
@@ -751,4 +751,30 @@ test("quick groups can opt into seat effort while existing chats keep auto-low",
     await m.waitForCompletion(debate.id);
     expect(debate.participants[0].reasoningEffort).toBe(useSeatEffort ? "high" : "low");
   }
+});
+
+test("ten parallel CLI seats resume with bounded peer text and keep full originals", async () => {
+  const pool = new SeatSessions();
+  const requests: ModelRunInput[] = [];
+  const body = "文".repeat(5000);
+  const m = manager(input => pool.run(input, async (request, session) => {
+    if (session) session.threadId = request.model;
+    if (request.seat) requests.push(request);
+    return answer(request.model + body);
+  }));
+  try {
+    const { id } = m.createAndStartDebate({ ...config,
+      participants: Array.from({ length: 10 }, (_, i) => ({ providerId: "worker", model: "speaker-" + i })),
+      studio: { scoring: true },
+    });
+    await m.waitForCompletion(id);
+    expect(requests).toHaveLength(20);
+    for (const req of requests.slice(10)) {
+      expect(req.userPrompt).toContain("Previous Round Peer Arguments (Round 1)");
+      expect(req.userPrompt.split("[… compacted …]")).toHaveLength(10);
+      expect(req.userPrompt).not.toContain(req.model + "文");
+      expect(req.userPrompt.match(/文/g)!.length).toBeLessThanOrEqual(16000);
+    }
+    expect(listTurnsByDebate(id)[0].content).toContain(body);
+  } finally { pool.clear(); }
 });

@@ -142,8 +142,10 @@ export function buildDebatePrompts(
     isEn ? `You are [${participant.anonymousLabel.slice(-1)}]. Round ${roundNumber} of ${debate.maxRounds}. Cross-examine peers and end with a stance block.`
          : `你的席位是 [${participant.anonymousLabel.slice(-1)}]。第 ${roundNumber} 轮，共最多 ${debate.maxRounds} 轮。请交叉质询并在末尾附上立场块。`,
     ...humanTurns.filter(t => t.roundNumber === roundNumber)
-      .map(t => (isEn ? "Moderator: " : "主持人要求：") + t.content),
-    ...latestPeerTurns.filter(t => t.participantId !== participant.id).map(formatPeer),
+      .map(t => (isEn ? "Human moderator: " : "人类主持人要求：") + t.content),
+    isEn ? `## Previous Round Peer Arguments (Round ${latestRoundNum})` : `## 上一轮其他席位观点（第 ${latestRoundNum} 轮）`,
+    compact(latestPeerTurns.filter(t => t.participantId !== participant.id), isEn, 16000)
+      .map(formatPeer).join("\n\n---\n\n"),
   ].join("\n\n") : undefined;
 
   if (isEn) {

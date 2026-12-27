@@ -25,6 +25,8 @@ submitted = []
 
 def respond(route):
     path = urlparse(route.request.url).path
+    if path == "/api/groups" and route.request.method == "PUT":
+        book.update(route.request.post_data_json)
     if path == "/api/settings" and route.request.method == "PUT":
         fixtures["settings"]["settings"].update(route.request.post_data_json)
     if path == "/api/debates" and route.request.method == "POST":
@@ -61,6 +63,18 @@ with sync_playwright() as playwright:
     page.reload()
     page.evaluate("releaseGroups()")
     expect(chip).to_have_attribute("aria-pressed", "true")
+    for action in ("补充背景", "讨论默认值"):
+        page.reload()
+        page.get_by_text(action, exact=True).click()
+        if action == "讨论默认值":
+            page.get_by_label("关闭设置").click()
+        page.evaluate("releaseGroups()")
+        expect(chip).to_have_attribute("aria-pressed", "true")
+    page.get_by_text("辩论", exact=True).click()
+    topic.fill("Check chair")
+    with page.expect_response("**/api/debates"):
+        page.get_by_text("开始辩论", exact=True).click()
+    assert not submitted[-1]["studio"]["host"]
     book["defaults"] = []
     # A complete mention entered while loading should be applied once.
     page.reload()
@@ -109,5 +123,25 @@ with sync_playwright() as playwright:
         page.get_by_text("开始辩论", exact=True).click()
     assert submitted[-1]["maxRounds"] == 2
     assert fixtures["settings"]["settings"]["defaultMaxRounds"] == 5
+    chip.click()
+    page.get_by_text("调整阵容", exact=True).click()
+    page.get_by_text("仅调整本场设置", exact=True).click()
+    score = page.get_by_label("发言评分", exact=True)
+    score.check()
+    page.get_by_label("总结模型兼任主持").select_option("off")
+    expect(score).to_be_disabled()
+    expect(score).not_to_be_checked()
+    page.get_by_text("管理组", exact=True).click()
+    with page.expect_response("**/api/groups"):
+        page.get_by_text("更新此组", exact=True).click()
+    assert not book["groups"][0]["scoring"]
+    chip.click()
+    page.get_by_text("管理组", exact=True).click()
+    page.get_by_text("删除", exact=True).click()
+    page.get_by_text("确认删除并解除默认关联", exact=True).click()
+    expect(chip).to_have_count(0)
+    with page.expect_response("**/api/debates"):
+        page.get_by_text("开始辩论", exact=True).click()
+    assert submitted[-1]["maxRounds"] == 5 and submitted[-1]["studio"]["host"]
     browser.close()
     print("Discussion group browser checks passed")

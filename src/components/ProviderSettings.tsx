@@ -48,6 +48,7 @@ export function ProviderSettings({
   onRefresh,
 }: ProviderSettingsProps) {
   const { locale, tr } = useI18n();
+  const [loadFailed, setLoadFailed] = useState(false);
   const [tab, setTab] = useState<"discussion" | "subscriptions" | "api" | "search">(initialTab);
   const [scanning, setScanning] = useState(false);
   const [testingId, setTestingId] = useState<string | null>(null);
@@ -334,6 +335,12 @@ export function ProviderSettings({
             </div>
           )}
 
+          {tab === "discussion" && !settings && <div role="status" className="space-y-3 text-sm text-stone-600">
+            <p>{loadFailed ? tr("加载失败，请重试。", "Loading failed. Please retry.") : tr("尚未载入讨论设置。如果等待过久，请重试。", "Waiting for discussion settings. Retry if loading takes too long.")}</p>
+            <button type="button" className="underline" onClick={() => { setLoadFailed(false); void onRefresh().catch(() => setLoadFailed(true)); }}>
+              {tr("重新加载", "Retry")}
+            </button>
+          </div>}
           {tab === "discussion" && settings && <>
             <DiscussionSettings settings={settings} refresh={onRefresh}/>
             <details className="border-t border-stone-200 pt-4">

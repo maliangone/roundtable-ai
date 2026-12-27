@@ -21,6 +21,7 @@ export function DiscussionOptions({ value: v, edit, global = false }: {
 }) {
   const { tr } = useI18n();
   const select = "mt-1.5 block w-full min-w-0 rounded-lg border border-stone-200 bg-white p-2 text-sm";
+  const scoringDisabled = !global && v.quick && v.host === "off";
   const check = "flex cursor-pointer items-center gap-2 py-1.5 text-sm";
   return <div className="space-y-3 text-xs text-stone-700">
     <div className="grid gap-3 sm:grid-cols-2">
@@ -52,7 +53,7 @@ export function DiscussionOptions({ value: v, edit, global = false }: {
       </label>
     </div>
     <div className="border-t border-stone-200 pt-2">
-      <label className={check}><input type="checkbox" checked={v.scoring} onChange={e => edit({ scoring: e.target.checked })}/>
+      <label className={check}><input type="checkbox" disabled={scoringDisabled} checked={!scoringDisabled && v.scoring} onChange={e => edit({ scoring: e.target.checked })}/>
         {tr("发言评分", "Score replies")}</label>
       <p className="pl-5 text-stone-500">{tr("快聊评分需要主持。辩论开启主持后，每轮多调用一次总结模型。", "Chat ratings need a chair. A debate chair adds one call per round.")}</p>
       <label className={check}><input type="checkbox" disabled={v.maskIdentities} checked={v.anonymousMode || v.maskIdentities} onChange={e => edit({ anonymousMode: e.target.checked })}/>
@@ -72,26 +73,30 @@ export function DiscussionSettings({ settings, refresh }: { settings: AppSetting
   const { tr } = useI18n();
   const [value, setValue] = useState(() => optionsFrom(settings));
   const [status, setStatus] = useState("");
+  const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   async function save() {
     const { maxRounds, anonymousMode, searchMode, ...discussion } = value;
     setSaving(true);
+    setError("");
+    setStatus("");
     try {
       await api.updateSettings({ defaultMaxRounds: maxRounds, defaultAnonymousMode: anonymousMode, defaultSearchMode: searchMode, discussion });
       await refresh();
       setStatus(tr("默认设置已保存", "Defaults saved"));
-    } catch (err) { setStatus(String(err)); }
+    } catch (err) { setError(String(err)); }
     finally { setSaving(false); }
   }
   return <section className="mb-5 space-y-4">
     <p className="text-xs leading-5 text-stone-500">{tr("同一服务器共用。新讨论采用这些默认值，已选讨论组和本场修改优先。", "Shared on this server. Selected groups and one-time edits override these defaults.")}</p>
     <fieldset disabled={saving} className="min-w-0">
-      <DiscussionOptions global value={value} edit={patch => { setStatus(""); setValue(prev => ({ ...prev, ...patch })); }}/>
+      <DiscussionOptions global value={value} edit={patch => { setStatus(""); setError(""); setValue(prev => ({ ...prev, ...patch })); }}/>
     </fieldset>
     <div className="flex items-center gap-3">
       <button type="button" disabled={saving} className="cursor-pointer rounded-lg bg-stone-900 px-4 py-2 text-sm text-white disabled:opacity-50" onClick={save}>
         {tr("保存讨论默认值", "Save discussion defaults")}
       </button>
+      {error && <span role="alert" className="text-xs text-red-700">{error}</span>}
       <span role="status" className="text-xs text-emerald-700">{status}</span>
     </div>
   </section>;
