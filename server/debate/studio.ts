@@ -109,6 +109,15 @@ export function studioRunner(run: ModelRunner, debate: DebateRecord, round: numb
     const { lastInsertRowid } = db.query(`INSERT INTO studio_calls
       (debate_id, round_number, turn_id, kind, model, prompts, created_at) VALUES (?,?,?,?,?,?,?)`)
       .run(debate.id, round, turnId, kind, model, audit ? JSON.stringify({ systemPrompt, userPrompt }) : null, Date.now());
+    // The session pool chooses the actual prompt after acquiring the seat.
+    // Keep the audit row in sync with warm continuations and cold fallbacks.
+    if (audit && input.seat) {
+      const recordPrompt = (prompt: string) => {
+        db.query("UPDATE studio_calls SET prompts=? WHERE id=? AND debate_id=?")
+          .run(JSON.stringify({ systemPrompt, userPrompt: prompt }), lastInsertRowid, debate.id);
+      };
+      input = { ...input, seat: { ...input.seat, recordPrompt } };
+    }
     let result;
     try {
       result = await run(input);
@@ -230,7 +239,7 @@ export async function withWorker(
       const existing = jobs?.get(key);
       if (!existing && registry) registry.remaining--;
       const promise = existing ?? call(`helper/${provider.protocol}/${job}`, {
-        ...seat, quickReply: false, ...workerPrompts(job as Job, task, provider.protocol), provider, model, reasoningEffort: effort,
+        ...seat, seat: undefined, quickReply: false, ...workerPrompts(job as Job, task, provider.protocol), provider, model, reasoningEffort: effort,
         searchMode: job === "search" ? "native" : "off", onEvent: () => {},
       });
       if (!existing) registry?.publish(job as Job, label?.[1]?.trim() || "", promise);

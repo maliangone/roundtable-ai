@@ -1,3 +1,4 @@
+import { SessionLost, turnCounters, type CliSession } from "./cli-sessions.ts";
 import {
   isValidReasoningEffort,
   REASONING_EFFORT_ORDER,
@@ -37,7 +38,8 @@ export function mapCodexEffort(
 }
 
 export function buildCodexCliArgs(
-  input: Pick<ModelRunInput, "provider" | "model" | "searchMode" | "reasoningEffort">
+  input: Pick<ModelRunInput, "provider" | "model" | "searchMode" | "reasoningEffort">,
+  session?: Pick<CliSession, "threadId">
 ): string[] {
   const searchEnabled = input.searchMode === "auto" || input.searchMode === "native";
   // IMPORTANT: --search MUST precede `exec` in Codex CLI
@@ -45,7 +47,9 @@ export function buildCodexCliArgs(
   if (searchEnabled) {
     args.push("--search");
   }
-  args.push("exec", "--json", "--ephemeral", "--skip-git-repo-check", "-s", "read-only");
+  args.push("exec", "--json");
+  if (!session) args.push("--ephemeral");
+  args.push("--skip-git-repo-check", "-s", "read-only");
   if (input.model) {
     args.push("-m", input.model);
   }
@@ -58,11 +62,13 @@ export function buildCodexCliArgs(
     const mapped = mapCodexEffort(input.reasoningEffort, supportedLevels);
     args.push("-c", `model_reasoning_effort="${mapped}"`);
   }
+  // Keep model, effort and sandbox options before the resume subcommand.
+  if (session?.threadId) args.push("resume", session.threadId);
   args.push("-");
   return args;
 }
 
-export async function runCodexCli(input: ModelRunInput): Promise<ModelRunResult> {
+export async function runCodexCli(input: ModelRunInput, session?: CliSession): Promise<ModelRunResult> {
   const configuredPath = typeof input.provider.extra?.cliPath === "string" ? input.provider.extra.cliPath : null;
   const binary = resolveCodexBinary() || configuredPath;
   if (!binary) {
@@ -75,7 +81,14 @@ export async function runCodexCli(input: ModelRunInput): Promise<ModelRunResult>
       message: "Codex CLI 仅支持原生搜索，已按「仅本地工具」要求关闭原生联网。",
     });
   }
-  const args = buildCodexCliArgs(input);
+  return runCodexExec([binary], input, session);
+}
+
+export async function runCodexExec(command: string[], input: ModelRunInput, session?: CliSession): Promise<ModelRunResult> {
+  const args = buildCodexCliArgs(input, session);
+  const previous = session?.threadId;
+  let threadId: string | undefined;
+  if (session) session.threadId = undefined;
 
   const prompt = combinePrompts(input.systemPrompt, input.userPrompt);
   const { signal, cleanup } = createCombinedSignal(input.signal);
@@ -85,7 +98,7 @@ export async function runCodexCli(input: ModelRunInput): Promise<ModelRunResult>
   let sawTurnCompleted = false;
   let fatalError: string | null = null;
 
-  const proc = Bun.spawn([binary, ...args], {
+  const proc = Bun.spawn([...command, ...args], {
     cwd: getCliSandboxDir(),
     stdin: "pipe",
     stdout: "pipe",
@@ -147,7 +160,10 @@ export async function runCodexCli(input: ModelRunInput): Promise<ModelRunResult>
       }
 
       const type = String(msg.type ?? "");
-      if (type === "item.started" || type === "item.updated" || type === "item.completed") {
+      if (type === "thread.started" && typeof msg.thread_id === "string") {
+        threadId = msg.thread_id;
+        if (previous && threadId !== previous) throw new SessionLost("Codex thread changed");
+      } else if (type === "item.started" || type === "item.updated" || type === "item.completed") {
         const item = (msg.item ?? {}) as Record<string, unknown>;
         const itemType = String(item.type ?? "");
         const itemId = String(item.id ?? `codex-${Date.now()}`);
@@ -209,15 +225,17 @@ export async function runCodexCli(input: ModelRunInput): Promise<ModelRunResult>
         const u = msg.usage as Record<string, unknown> | undefined;
         if (u && typeof u === "object") {
           const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
-          const cacheRead = num(u.cached_input_tokens);
-          const cacheWrite = num(u.cache_write_input_tokens);
-          const inputTokens = Math.max(num(u.input_tokens), cacheRead + cacheWrite);
-          const outputTokens = num(u.output_tokens);
-          const reasoningTokens =
-            typeof u.reasoning_output_tokens === "number" &&
-            Number.isFinite(u.reasoning_output_tokens)
-              ? u.reasoning_output_tokens
-              : undefined;
+          // exec resume reports cumulative thread usage.
+          const delta = turnCounters(session, {
+            input: num(u.input_tokens), cached: num(u.cached_input_tokens), written: num(u.cache_write_input_tokens),
+            output: num(u.output_tokens), reasoning: num(u.reasoning_output_tokens),
+          });
+          if (session) session.threadId = threadId;
+          const cacheRead = delta.cached;
+          const cacheWrite = delta.written;
+          const inputTokens = Math.max(delta.input, cacheRead + cacheWrite);
+          const outputTokens = delta.output;
+          const reasoningTokens = typeof u.reasoning_output_tokens === "number" ? delta.reasoning : undefined;
           collector.addUsage({
             apiCalls: 1,
             inputTokens,
@@ -243,6 +261,14 @@ export async function runCodexCli(input: ModelRunInput): Promise<ModelRunResult>
 
     if (signal.aborted) {
       throw signal.reason instanceof Error ? signal.reason : new Error("已取消");
+    }
+    // A provider can reject a request before thread.started. Only a missing
+    // transcript warrants another invocation with the full snapshot.
+    if (previous && !threadId && !sawTurnCompleted) {
+      const reason = fatalError || stderrBuf.trim();
+      if (/\b(?:thread|session|rollout) (?:not found|does not exist)\b|no (?:saved )?(?:thread|session|rollout) found/i.test(reason)) {
+        throw new SessionLost("Codex resume failed");
+      }
     }
     if (fatalError) {
       throw new Error(fatalError);

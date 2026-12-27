@@ -1,3 +1,4 @@
+import { cliSessions } from "./cli-sessions.ts";
 import type { ModelRunInput, ModelRunResult, ModelRunner } from "../../types.ts";
 import { runAnthropic } from "./anthropic.ts";
 import { runAntigravityCli } from "./antigravity-cli.ts";
@@ -11,11 +12,15 @@ import { runOpenAIResponses } from "./openai-responses.ts";
 export function runModel(input: ModelRunInput): Promise<ModelRunResult> {
   switch (input.provider.protocol) {
     case "claude-cli":
-      return runClaudeCli(input);
+      return process.env.ROUNDTABLE_CLAUDE_RESUME === "1"
+        ? cliSessions.run(input, runClaudeCli)
+        : runClaudeCli(input);
     case "codex-cli":
-      return runCodexCli(input);
+      return process.env.ROUNDTABLE_CODEX_RESUME === "1"
+        ? cliSessions.run(input, runCodexCli)
+        : runCodexCli(input);
     case "antigravity-cli":
-      return runAntigravityCli(input);
+      return cliSessions.run(input, runAntigravityCli);
     case "gemini-cli":
       return runGeminiCli(input);
     case "openai-responses":

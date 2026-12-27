@@ -375,6 +375,16 @@ export type AdapterEvent =
   | { type: "notice"; message: string };
 
 export interface ModelRunInput {
+  seat?: {
+    debateId: string;
+    participantId: string;
+    turnId: string;
+    previous?: string;
+    prefix: string;
+    original: string;
+    continuation?: string;
+    recordPrompt?: (prompt: string) => void;
+  };
   quickReply?: boolean;
   provider: ProviderRecord;
   model: string;

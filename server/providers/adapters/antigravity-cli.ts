@@ -1,3 +1,4 @@
+import { startStream, turnCounters, type CliSession } from "./cli-sessions.ts";
 import {
   isValidReasoningEffort,
   REASONING_EFFORT_ORDER,
@@ -11,8 +12,6 @@ import {
   createCollector,
   createCombinedSignal,
   extractUrlsFromText,
-  getCliSandboxDir,
-  readNdjsonStream,
 } from "./types.ts";
 
 const AGY_EFFORT_SUFFIX_RE = /^(.+)-(low|medium|high|xhigh|max)$/;
@@ -187,7 +186,7 @@ export function buildAntigravityCliArgs(
   return args;
 }
 
-export async function runAntigravityCli(input: ModelRunInput): Promise<ModelRunResult> {
+export async function runAntigravityCli(input: ModelRunInput, session?: CliSession): Promise<ModelRunResult> {
   const configuredPath =
     typeof input.provider.extra?.cliPath === "string" ? input.provider.extra.cliPath : null;
   const binary = resolveAntigravityBinary() || configuredPath;
@@ -214,44 +213,9 @@ export async function runAntigravityCli(input: ModelRunInput): Promise<ModelRunR
   const { signal, cleanup } = createCombinedSignal(input.signal);
   const collector = createCollector(input.onEvent);
 
-  const proc = Bun.spawn([binary, ...args], {
-    cwd: getCliSandboxDir(),
-    stdin: "pipe",
-    stdout: "pipe",
-    stderr: "pipe",
-    windowsHide: true,
-    env: {
-      ...process.env,
-      NO_COLOR: "1",
-    },
-  });
-
-  const onAbort = () => {
-    try {
-      proc.kill();
-    } catch {
-      // ignore
-    }
-  };
-  signal.addEventListener("abort", onAbort, { once: true });
-
-  // Send prompt as stream-json user message so arbitrary-length / multiline prompts work cleanly on Windows
-  try {
-    const payload = JSON.stringify({ event: "user", message: { content: prompt } }) + "\n";
-    proc.stdin.write(payload);
-    proc.stdin.end();
-  } catch {
-    // process may have exited early
-  }
-
-  let stderrBuf = "";
-  const stderrPromise = (async () => {
-    try {
-      stderrBuf = await new Response(proc.stderr).text();
-    } catch {
-      // ignore
-    }
-  })();
+  const stream = session?.stream ?? startStream([binary, ...args]);
+  if (session) session.stream = stream;
+  const payload = JSON.stringify({ event: "user", message: { content: prompt } }) + "\n";
 
   let streamedAnyDelta = false;
   let resultFallbackText = "";
@@ -259,12 +223,12 @@ export async function runAntigravityCli(input: ModelRunInput): Promise<ModelRunR
   let fatalError: string | null = null;
 
   try {
-    await readNdjsonStream(proc.stdout, (line) => {
+    await stream.send(payload, (line) => {
       let msg: Record<string, unknown>;
       try {
         msg = JSON.parse(line) as Record<string, unknown>;
       } catch {
-        return;
+        return false;
       }
 
       const eventType = String(msg.event ?? "");
@@ -334,15 +298,17 @@ export async function runAntigravityCli(input: ModelRunInput): Promise<ModelRunR
           const u = res.usage as Record<string, unknown> | undefined;
           if (u && typeof u === "object") {
             const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
-            const cacheRead = num(u.cache_read_tokens);
-            const inputTokens = Math.max(num(u.input_tokens), cacheRead);
-            const outputTokens = num(u.output_tokens);
-            const reasoningTokens =
-              typeof u.thinking_tokens === "number" && Number.isFinite(u.thinking_tokens)
-                ? u.thinking_tokens
-                : undefined;
-            const totalTokens = num(u.total_tokens) || inputTokens + outputTokens;
-            const apiCalls = Math.max(1, num(res.num_turns) || 1);
+            const delta = turnCounters(session, {
+              input: num(u.input_tokens), cached: num(u.cache_read_tokens), output: num(u.output_tokens),
+              reasoning: num(u.thinking_tokens), calls: num(res.num_turns),
+            });
+            // agy counts cache reads separately from newly processed input.
+            const cacheRead = delta.cached;
+            const inputTokens = delta.input + cacheRead;
+            const outputTokens = delta.output;
+            const reasoningTokens = typeof u.thinking_tokens === "number" ? delta.reasoning : undefined;
+            const totalTokens = inputTokens + outputTokens;
+            const apiCalls = Math.max(1, delta.calls);
             collector.addUsage({
               apiCalls,
               inputTokens,
@@ -358,10 +324,8 @@ export async function runAntigravityCli(input: ModelRunInput): Promise<ModelRunR
       } else if (eventType === "error") {
         fatalError = String(msg.error ?? msg.message ?? "Antigravity CLI 报错");
       }
-    });
-
-    await stderrPromise;
-    const exitCode = await proc.exited;
+      return sawResultSuccess || fatalError !== null;
+    }, signal, !session);
 
     if (signal.aborted) {
       throw signal.reason instanceof Error ? signal.reason : new Error("已取消");
@@ -373,14 +337,6 @@ export async function runAntigravityCli(input: ModelRunInput): Promise<ModelRunR
 
     if (fatalError) {
       throw new Error(fatalError);
-    }
-
-    if (exitCode !== 0) {
-      throw new Error(
-        `Antigravity CLI 退出异常 (code ${exitCode})${
-          stderrBuf.trim() ? `: ${stderrBuf.trim().slice(0, 400)}` : ""
-        }`
-      );
     }
 
     if (!sawResultSuccess) {
@@ -397,12 +353,7 @@ export async function runAntigravityCli(input: ModelRunInput): Promise<ModelRunR
 
     return collector.result();
   } finally {
-    signal.removeEventListener("abort", onAbort);
     cleanup();
-    try {
-      proc.kill();
-    } catch {
-      // ignore
-    }
+    if (!session) stream.close();
   }
 }

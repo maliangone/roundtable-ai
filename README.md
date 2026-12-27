@@ -42,6 +42,8 @@ Inspired by [yetone/magpie](https://github.com/yetone/magpie)'s multi-protocol p
 
 - **Local CLI Subscription Reuse (Zero API Key Copy)**
   - Auto-discovers installed & signed-in **Claude Code** (`claude`), **Codex / ChatGPT** (`codex`), and **Antigravity CLI** (`agy`).
+  - Public seats reuse Antigravity streams on demand. The pool holds up to three sessions and expires them after ten idle minutes. Private chair chats, helpers and retries run separately.
+  - Claude Code and Codex start a new process per turn without saving sessions by default. Set `ROUNDTABLE_CLAUDE_RESUME=1` or `ROUNDTABLE_CODEX_RESUME=1` before starting the server to resume that CLI’s public seats by explicit session ID. Each enabled CLI stores transcripts under its own retention policy. Pool expiry does not erase those files.
   - Reads live local model caches (`~/.claude.json`, `~/.codex/models_cache.json`, `agy models`) including per-model supported reasoning effort levels.
   - One-click **Magpie** local gateway detection (`http://127.0.0.1:3425/v1`) and **13 API presets** (OpenAI Responses/Chat, Anthropic, Google Gemini, DeepSeek, Kimi, GLM, Qwen, Volcengine Ark, OpenRouter, Ollama, LM Studio, and Custom).
 - **Structured Debate & Anti-Sycophancy Engine**

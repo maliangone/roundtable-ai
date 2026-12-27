@@ -1,3 +1,4 @@
+import { SeatSessions, SessionLost } from "../providers/adapters/cli-sessions.ts";
 import { beforeEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { DEFAULT_SETTINGS, deleteDebate, getDebateById, listTurnsByDebate, setDbForTesting, upsertProvider } from "../db.ts";
@@ -644,4 +645,46 @@ test("calls API validates debate existence/callId and enforces maskIdentities", 
 
   const maskedDetailRes = await app.request(`/api/debates/${id}/calls/${maskedRows[0].id}`);
   expect(maskedDetailRes.status).toBe(403);
+});
+
+test("seat continuation includes only intervening speech and retries use an earlier public snapshot", async () => {
+  const calls: ModelRunInput[] = [];
+  const m = manager(async input => {
+    calls.push(input);
+    return answer("speech-" + calls.length);
+  });
+  const { id } = m.createAndStartDebate({ ...config, studio: { quick: true } });
+  await m.waitForCompletion(id);
+  const turns = listTurnsByDebate(id);
+  const next = calls[2];
+  expect(next.seat?.previous).toBe(turns[0].id);
+  expect(next.seat?.continuation).toContain("speech-2");
+  expect(next.seat?.continuation).not.toContain("speech-1");
+  expect(next.userPrompt.indexOf("Your seat")).toBeLessThan(next.userPrompt.indexOf(config.topic));
+  expect(next.userPrompt).toContain("speech-1");
+  m.retryTurn(id, turns[1].id);
+  await m.waitForCompletion(id);
+  const retry = calls.at(-1)!;
+  expect(retry.seat).toBeUndefined();
+  expect(retry.userPrompt).toContain("speech-1");
+  expect(retry.userPrompt).not.toContain("speech-3");
+});
+
+test("audit records the actual warm prompt and restores the snapshot on fallback", async () => {
+  const pool = new SeatSessions();
+  const sent: string[] = [];
+  const m = manager(input => pool.run(input, async (request, session) => {
+    if (session?.threadId && sent.length === 3) throw new SessionLost("lost");
+    if (session) session.threadId = "saved";
+    sent.push(request.userPrompt);
+    return answer("speech-" + sent.length);
+  }));
+  try {
+    const { id } = m.createAndStartDebate({ ...config, studio: { quick: true, audit: true } });
+    await m.waitForCompletion(id);
+    const rows = listCalls(id) as { kind: string; prompts: string }[];
+    expect(sent[2]).not.toContain(config.topic);
+    expect(sent[3]).toContain(config.topic);
+    expect(rows.filter(r => r.kind === "seat").map(r => JSON.parse(r.prompts).userPrompt)).toEqual(sent);
+  } finally { pool.clear(); }
 });

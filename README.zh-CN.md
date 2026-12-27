@@ -42,6 +42,8 @@
 
 - **本机订阅免密复用**
   - 自动发现并接入本机已登录的 **Claude Code** (`claude`)、**Codex / ChatGPT** (`codex`) 与 **Antigravity CLI** (`agy`)。
+  - 公开席位按需复用 Antigravity 流式会话。会话池最多保留三个会话，空闲十分钟后回收。主持人私聊、小兵和重试各自独立运行。
+  - Claude Code 和 Codex 默认每次发言启动新进程且不保存会话。启动服务前设置 `ROUNDTABLE_CLAUDE_RESUME=1` 或 `ROUNDTABLE_CODEX_RESUME=1`，可让对应 CLI 按明确的会话 ID 恢复公开席位的对话。启用后各 CLI 会按自身策略在本机保存记录，内存会话过期不会删除这些文件。
   - 动态读取本机缓存（`~/.claude.json`、`~/.codex/models_cache.json`、`agy models`）获取最新模型列表及各自支持的 Reasoning 档位。
   - 一键检测并接入本机 **Magpie** 网关 (`http://127.0.0.1:3425/v1`)，内置 **13 个 API 预设**（OpenAI Responses/Chat、Anthropic、Google Gemini、DeepSeek、Kimi、GLM、通义千问、火山方舟、OpenRouter、Ollama、LM Studio 及自定义中转站）。
 - **结构化辩论与防虚假共识**
